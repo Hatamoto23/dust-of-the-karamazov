@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Combat logic checks</title>
+</head>
+<body>
+  <h1>Combat logic checks</h1>
+  <p>These checks use a simulated scene. They do not test Phaser rendering or browser input.</p>
+  <pre id="results" role="status">Running…</pre>
+  <script>
+    window.Phaser = {
+      Scenes: { Events: { SHUTDOWN: "shutdown" } },
+      Input: { Keyboard: { KeyCodes: { R: 82 }, JustDown: function (key) {
+        const pressed = key.pressed;
+        key.pressed = false;
+        return pressed;
+      } } }
+    };
+  </script>
+  <script src="../src/combat.js"></script>
+  <script src="combat-tests.js"></script>
+</body>
+</html>

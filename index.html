@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dust of the Karamazovs — Field Test</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+  <script defer src="src/combat.js"></script>
+  <script defer src="src/game.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" fill="none">
+          <path d="M24 3 45 24 24 45 3 24Z" stroke="currentColor" stroke-width="1.5"/>
+          <path d="m24 10 3.2 10.8L38 24l-10.8 3.2L24 38l-3.2-10.8L10 24l10.8-3.2Z" fill="currentColor"/>
+          <circle cx="24" cy="24" r="3" fill="#302218"/>
+        </svg>
+      </div>
+      <div class="heading">
+        <p class="eyebrow">Frontier field test</p>
+        <h1>Dust of the Karamazovs</h1>
+      </div>
+      <div class="build-tag"><span class="tag-dot"></span> Milestone 02</div>
+    </header>
+
+    <section class="frame" aria-label="Playable field test">
+      <div class="viewport">
+        <div id="game"></div>
+        <div class="location" aria-hidden="true">
+          <span class="location-index">01</span>
+          <div><span class="location-name">Dry Springs</span><span class="location-type">Test grounds</span></div>
+        </div>
+        <div class="compass" aria-hidden="true">
+          <span>N</span>
+          <svg viewBox="0 0 36 36" fill="none">
+            <circle cx="18" cy="18" r="15" stroke="currentColor" opacity=".55"/>
+            <path d="M18 4 22 18 18 32 14 18Z" fill="currentColor"/>
+            <path d="m18 18 4 0-4 14-4-14Z" fill="#65442c"/>
+            <path d="M5 18h6m14 0h6" stroke="currentColor"/>
+          </svg>
+        </div>
+        <div id="startup" class="startup" role="status">Loading the field test…</div>
+        <div id="damage-flash" class="damage-flash" aria-hidden="true"></div>
+        <div id="game-over" class="game-over" role="dialog" aria-modal="true" aria-labelledby="game-over-title" hidden>
+          <div class="game-over-card">
+            <p class="eyebrow">Encounter ended</p>
+            <h2 id="game-over-title">Game over</h2>
+            <p>Restart to try the encounter again.</p>
+            <button id="retry" type="button">Restart encounter</button>
+          </div>
+        </div>
+      </div>
+      <div class="combat-bar" aria-label="Combat status">
+        <div class="health-readout">
+          <span class="combat-label">Health</span>
+          <div id="health-meter" class="health-meter" role="progressbar" aria-label="Player health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span id="health-fill"></span></div>
+          <span id="health-value">100 / 100</span>
+        </div>
+        <div class="ammo-readout"><span class="combat-label">Revolver</span><strong id="ammo">6 / 24</strong></div>
+        <div id="combat-message" class="combat-message" role="status" aria-live="polite">Ready</div>
+      </div>
+      <div class="field-bar">
+        <div class="field-status"><span class="status-dot"></span><span id="status">On foot</span></div>
+        <div class="coordinates" id="coordinates" aria-label="Player coordinates">X 0600 / Y 0420</div>
+      </div>
+    </section>
+
+    <footer class="controls">
+      <div class="movement">
+        <div class="keys" aria-label="W A S D"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
+        <span>Move cowboy</span>
+      </div>
+      <div class="control-tip"><kbd>Mouse</kbd><span>Aim / click to fire</span></div>
+      <div class="control-tip"><kbd>R</kbd><span>Reload</span></div>
+      <button id="restart" type="button" disabled>
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 1 6.2M4 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Restart
+      </button>
+    </footer>
+  </main>
+</body>
+</html>

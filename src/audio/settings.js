@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const KEY = "dust-of-the-karamazovs.audio.v1";
-  const DEFAULTS = Object.freeze({ master: .75, music: .65, sfx: .8, ambient: .55, musicMuted: false });
+  const DEFAULTS = Object.freeze({ master: .75, music: .4, sfx: .8, ambient: .55, musicMuted: false });
   const VOLUMES = ["master", "music", "sfx", "ambient"];
 
   function sanitize(input, base = DEFAULTS) {
@@ -18,17 +18,23 @@
   class AudioSettings {
     constructor(storage) {
       this.storage = storage;
+      this.storageError = "";
       this.listeners = new Set();
       this.values = { ...DEFAULTS };
       try {
         if (storage === undefined) this.storage = window.localStorage;
+        if (!this.storage) throw new Error("Storage unavailable");
         const saved = this.storage && this.storage.getItem(KEY);
         if (saved) this.values = sanitize(JSON.parse(saved));
-      } catch (_) { /* Storage can be unavailable for local files or private browsing. */ }
+      } catch (_) { this.storageError = "Audio preferences could not be loaded. Defaults are in use."; }
     }
     set(changes) {
       this.values = sanitize(changes, this.values);
-      try { if (this.storage) this.storage.setItem(KEY, JSON.stringify(this.values)); } catch (_) {}
+      try {
+        if (!this.storage) throw new Error("Storage unavailable");
+        this.storage.setItem(KEY, JSON.stringify(this.values));
+        this.storageError = "";
+      } catch (_) { this.storageError = "Audio preferences could not be saved on this browser."; }
       for (const listener of this.listeners) listener(this.values);
     }
     subscribe(listener) {

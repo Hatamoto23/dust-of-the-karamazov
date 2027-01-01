@@ -4,7 +4,7 @@
   const FIELD = Object.freeze({ width: 2560, height: 1600, startX: 610, startY: 420, speed: 145 });
   const ZONES = [
     { id: "town", state: "town_day", x: 100, y: 100, width: 690, height: 540 },
-    { id: "residential", state: "town_day", x: 100, y: 640, width: 690, height: 510 },
+    { id: "residential", state: "residential_day", x: 100, y: 640, width: 690, height: 510 },
     { id: "outskirts", state: "town_outskirts" }
   ];
   // Art dimensions and local ground footprints are deliberately independent.
@@ -58,12 +58,12 @@
     ["cactus", 2150, 1160], ["cactus", 2300, 1320], ["cactus", 2490, 1080]
   ];
   const CIVILIANS = [
-    { name: "Saloon keeper", palette: 0, speed: 24, wait: [2200, 4600], stops: [[350, 335], [450, 340], [490, 365]], line: "The piano has been quiet since the last rain." },
-    { name: "Deputy’s clerk", palette: 1, speed: 26, wait: [3000, 5200], stops: [[535, 330], [615, 345], [625, 390]], line: "The sheriff keeps the town records by hand." },
-    { name: "Storekeeper", palette: 2, speed: 22, wait: [2800, 5000], stops: [[690, 395], [750, 410], [780, 430]], line: "The supply wagon is due before sundown." },
-    { name: "Town neighbor", palette: 3, speed: 28, wait: [2600, 4400], stops: [[315, 585], [395, 610], [470, 590]], line: "There’s a little shade by the porch." },
-    { name: "Gardener", palette: 2, speed: 23, wait: [3100, 5700], stops: [[270, 855], [315, 865], [410, 910]], line: "The beans need water more than sunshine." },
-    { name: "Resident", palette: 0, speed: 25, wait: [2400, 4800], stops: [[580, 840], [670, 880], [700, 945]], line: "We listen for the wagon wheels in the evening." }
+    { npcId: "elias_mercer", palette: 0, speed: 24, wait: [2200, 4600], stops: [[350, 335], [450, 340], [490, 365]] },
+    { npcId: "ada_bell", palette: 1, speed: 26, wait: [3000, 5200], stops: [[535, 330], [615, 345], [625, 390]] },
+    { npcId: "miriam_vale", palette: 2, speed: 22, wait: [2800, 5000], stops: [[690, 395], [750, 410], [780, 430]] },
+    { npcId: "thomas_reed", palette: 3, speed: 28, wait: [2600, 4400], stops: [[315, 585], [395, 610], [470, 590]] },
+    { npcId: "ruth_calder", palette: 2, speed: 23, wait: [3100, 5700], stops: [[270, 855], [315, 865], [410, 910]] },
+    { npcId: "jonah_pike", palette: 0, speed: 25, wait: [2400, 4800], stops: [[580, 840], [670, 880], [700, 945]] }
   ];
   const ROADS = [
     { width: 92, points: [[0, 480], [250, 460], [460, 450], [650, 460], [900, 450], [1150, 510], [1450, 710], [1700, 912], [2050, 912], [2560, 850]] },

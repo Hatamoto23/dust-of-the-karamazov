@@ -1,4 +1,4 @@
-/* Noncombatant patrols and a small, reusable conversation prompt. */
+/* Noncombatant patrols and proximity targeting for the dialogue system. */
 (function () {
   "use strict";
   const DIRECTIONS = ["down", "left", "up", "right"];
@@ -32,29 +32,54 @@
 
   class Civilians {
     constructor(scene, definitions, navigation, solids, player) {
-      this.scene = scene; this.nav = navigation; this.people = []; this.talking = null;
+      this.scene = scene; this.nav = navigation; this.people = []; this.target = null;
       this.prompt = document.getElementById("civilian-prompt");
-      this.dialog = document.getElementById("civilian-dialogue");
-      this.name = document.getElementById("civilian-name");
-      this.line = document.getElementById("civilian-line");
-      this.closeButton = document.getElementById("civilian-close");
-      this.close = () => { this.talking = null; this.dialog.hidden = true; };
-      this.closeButton.addEventListener("click", this.close);
       this.talkKey = scene.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
-      this.escapeKey = scene.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
-      this.prompt.hidden = this.dialog.hidden = true;
+      this.prompt.hidden = true;
+      const now = scene.sessionTime ?? scene.time.now;
       definitions.forEach((def, index) => {
         const stops = def.stops.map(([x, y]) => ({ x, y }));
         const routes = stops.map((stop, i) => navigation.route(stop, stops[(i + 1) % stops.length]));
-        if (routes.some((r) => !r.length)) { console.warn("Civilian route unavailable:", def.name); return; }
+        if (routes.some((r) => !r.length)) { console.warn("Civilian route unavailable:", def.npcId); return; }
         const sprite = scene.physics.add.sprite(stops[0].x, stops[0].y, texture(scene, def.palette, "down", 0));
         sprite.body.setSize(12, 10); sprite.body.setOffset(6, 17); sprite.body.setImmovable(true);
         sprite.setCollideWorldBounds(true);
         scene.physics.add.collider(sprite, solids);
         scene.physics.add.collider(player, sprite);
         this.people.push({ def, sprite, stops, routes, stop: 0, path: 0, direction: "down",
-          state: "idle", until: scene.time.now + 1800 + index * 480, dangerUntil: 0,
-          lastX: sprite.x, lastY: sprite.y, progressAt: scene.time.now, nextTurn: scene.time.now + 1300 + index * 350 });
+          state: "idle", until: now + 1800 + index * 480, dangerUntil: 0,
+          lastX: sprite.x, lastY: sprite.y, progressAt: now, nextTurn: now + 1300 + index * 350 });
+      });
+    }
+
+    snapshot(now) {
+      return this.people.map((p, index) => ({ index, x: p.sprite.x, y: p.sprite.y, stop: p.stop,
+        state: p.state, direction: p.direction, waitRemaining: Math.max(0, p.until - now),
+        dangerRemaining: Math.max(0, p.dangerUntil - now) }));
+    }
+
+    prepareRestore(data) {
+      return data.map((item) => {
+        const p = this.people[item.index];
+        if (!p) throw new Error("Civilian is unavailable.");
+        if (item.state !== "walking") return null;
+        const route = this.nav.route(item, p.stops[(item.stop + 1) % p.stops.length]);
+        if (!route.length) throw new Error("A civilian route is blocked.");
+        return route;
+      });
+    }
+
+    restore(data, now) {
+      const routes = this.prepareRestore(data);
+      this.clearInteraction();
+      data.forEach((item, index) => {
+        const p = this.people[item.index], s = p.sprite;
+        s.setPosition(item.x, item.y);
+        s.body.reset(item.x, item.y);
+        p.stop = item.stop; p.state = item.state; p.direction = item.direction; p.path = 0;
+        p.until = now + item.waitRemaining; p.dangerUntil = now + item.dangerRemaining;
+        p.lastX = item.x; p.lastY = item.y; p.progressAt = now; p.nextTurn = now + 1800;
+        if (routes[index]) p.routes[p.stop] = routes[index];
       });
     }
 
@@ -69,14 +94,10 @@
     }
 
     update(now, player, allowInteraction) {
-      let nearest = null, nearestDistance = 44;
       for (const p of this.people) {
-        const s = p.sprite, d = Math.hypot(s.x - player.x, s.y - player.y);
-        if (d < nearestDistance) { nearest = p; nearestDistance = d; }
-        if (this.talking === p && d > 60) this.close();
-        if (this.talking === p || now < p.dangerUntil) {
+        const s = p.sprite;
+        if (now < p.dangerUntil) {
           s.setVelocity(0, 0);
-          if (this.talking === p) p.direction = direction(player.x - s.x, player.y - s.y);
         } else if (p.state === "idle") {
           s.setVelocity(0, 0);
           if (now >= p.until) { p.state = "walking"; p.path = 0; p.progressAt = now; p.lastX = s.x; p.lastY = s.y; }
@@ -118,27 +139,62 @@
             }
           }
         }
-        const step = p.state === "walking" && now >= p.dangerUntil && this.talking !== p ?
+        const step = p.state === "walking" && now >= p.dangerUntil ?
           Math.floor(now / 220) % 2 : 0;
         const key = texture(this.scene, p.def.palette, p.direction, step);
         if (s.texture.key !== key) s.setTexture(key);
         s.setDepth(Math.round(s.y + 12));
       }
-      if (!allowInteraction) { this.close(); this.prompt.hidden = true; return; }
-      const talk = Phaser.Input.Keyboard.JustDown(this.talkKey);
-      const escape = Phaser.Input.Keyboard.JustDown(this.escapeKey);
-      if (escape || (talk && this.talking)) this.close();
-      else if (talk && nearest) {
-        this.talking = nearest; this.name.textContent = nearest.def.name; this.line.textContent = nearest.def.line;
-        this.dialog.hidden = false;
+      if (!allowInteraction) { this.clearInteraction(); return null; }
+      return this.selectTarget(player);
+    }
+
+    get(id) { return this.people.find((p) => p.def.npcId === id && p.sprite.active !== false) || null; }
+
+    selectTarget(player) {
+      let nearest = null, best = Infinity, retained = false;
+      for (const p of this.people) {
+        const s = p.sprite;
+        if (s.active === false) continue;
+        const d = Math.hypot(s.x - player.x, s.y - player.y);
+        const current = p === this.target;
+        if (d > (current ? 52 : 44) ||
+          !this.nav.clearSegment({ x: player.x, y: player.y + 7 }, { x: s.x, y: s.y + 7 })) continue;
+        if (current) { nearest = p; best = d; retained = true; }
       }
-      this.prompt.hidden = !nearest || !!this.talking;
-      if (nearest) this.prompt.textContent = "E · Talk to " + nearest.def.name;
+      for (const p of this.people) {
+        const s = p.sprite, d = Math.hypot(s.x - player.x, s.y - player.y);
+        if (s.active === false || d > 44 || d + (retained ? 5 : 0) >= best ||
+          !this.nav.clearSegment({ x: player.x, y: player.y + 7 }, { x: s.x, y: s.y + 7 })) continue;
+        nearest = p; best = d;
+      }
+      if (this.target !== nearest) {
+        if (this.target && this.target.sprite.clearTint) this.target.sprite.clearTint();
+        if (nearest && nearest.sprite.setTint) nearest.sprite.setTint(0xffe3a8);
+      }
+      this.target = nearest;
+      this.prompt.hidden = !nearest;
+      if (nearest) {
+        const profile = this.scene.npcProfiles && this.scene.npcProfiles.get(nearest.def.npcId);
+        this.prompt.textContent = "[E] Talk to " + (profile ? profile.name : "civilian");
+        const camera = this.scene.cameras && this.scene.cameras.main;
+        if (camera && camera.worldView) {
+          const x = (nearest.sprite.x - camera.worldView.x) * camera.zoom / camera.width * 100;
+          const y = (nearest.sprite.y - 22 - camera.worldView.y) * camera.zoom / camera.height * 100;
+          this.prompt.style.left = Math.max(12, Math.min(88, x)) + "%";
+          this.prompt.style.top = Math.max(7, Math.min(92, y)) + "%";
+        }
+      }
+      return nearest;
+    }
+
+    clearInteraction() {
+      if (this.target && this.target.sprite.clearTint) this.target.sprite.clearTint();
+      this.target = null; this.prompt.hidden = true;
     }
 
     destroy() {
-      this.close(); this.prompt.hidden = true;
-      this.closeButton.removeEventListener("click", this.close);
+      this.clearInteraction();
       for (const p of this.people) p.sprite.destroy();
       this.people.length = 0;
     }

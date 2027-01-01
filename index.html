@@ -8,8 +8,13 @@
   <script defer src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
   <script defer src="src/world.js"></script>
   <script defer src="src/world-art.js"></script>
+  <script defer src="src/dialogue-data.js"></script>
+  <script defer src="src/npc-profiles.js"></script>
+  <script defer src="src/dialogue.js"></script>
   <script defer src="src/civilians.js"></script>
   <script defer src="src/encounter.js"></script>
+  <script defer src="src/missions.js"></script>
+  <script defer src="src/quest-ui.js"></script>
   <script defer src="src/impacts.js"></script>
   <script defer src="src/navigation.js"></script>
   <script defer src="src/pickups.js"></script>
@@ -20,6 +25,8 @@
   <script defer src="src/audio/channels.js"></script>
   <script defer src="src/audio/audio.js"></script>
   <script defer src="src/audio/ui.js"></script>
+  <script defer src="src/saves.js"></script>
+  <script defer src="src/menus.js"></script>
   <script defer src="src/combat.js"></script>
   <script defer src="src/entities/player/cowboy-atlas.js"></script>
   <script defer src="src/entities/player/cowboy.js"></script>
@@ -58,14 +65,29 @@
             <path d="M5 18h6m14 0h6" stroke="currentColor"/>
           </svg>
         </div>
+        <aside id="minimap-panel" class="minimap-panel" aria-label="World minimap" hidden>
+          <div class="minimap-heading"><strong>Field map</strong><span>N ↑</span></div>
+          <canvas id="minimap" width="320" height="200" role="img"
+            aria-label="World map. White arrow is the player; gold diamond is the current objective."></canvas>
+          <div class="minimap-legend"><span>▲ You</span><span>◆ Objective</span></div>
+        </aside>
         <div id="startup" class="startup" role="status">Loading the field test…</div>
         <div id="damage-flash" class="damage-flash" aria-hidden="true"></div>
         <div id="impact-notice" class="impact-notice" role="status" aria-live="polite" hidden></div>
         <div id="civilian-prompt" class="civilian-prompt" hidden></div>
-        <section id="civilian-dialogue" class="civilian-dialogue" aria-label="Conversation" hidden>
-          <strong id="civilian-name"></strong>
-          <p id="civilian-line"></p>
-          <button id="civilian-close" type="button">Close</button>
+        <div id="mission-prompt" class="civilian-prompt" hidden></div>
+        <section id="npc-dialogue" class="npc-dialogue" role="dialog" aria-modal="true" aria-labelledby="npc-dialogue-name" hidden>
+          <div class="npc-dialogue-heading">
+            <canvas id="npc-dialogue-portrait" width="48" height="60" aria-hidden="true"></canvas>
+            <div><strong id="npc-dialogue-name"></strong><small id="npc-dialogue-role"></small>
+              <span class="npc-mood">Mood · <span id="npc-dialogue-mood"></span></span></div>
+          </div>
+          <p id="npc-dialogue-text" class="npc-dialogue-text"></p>
+          <div id="npc-dialogue-options" class="npc-dialogue-options"></div>
+          <div class="npc-dialogue-controls">
+            <button id="npc-dialogue-next" type="button">Continue · Space</button>
+            <button id="npc-dialogue-end" type="button">End conversation · Esc</button>
+          </div>
         </section>
         <div id="game-over" class="game-over" role="dialog" aria-modal="true" aria-labelledby="game-over-title" hidden>
           <div class="game-over-card">
@@ -90,6 +112,14 @@
         <div class="field-status"><span class="status-dot"></span><span id="status">On foot</span></div>
         <div class="coordinates" id="coordinates" aria-label="Player coordinates">X 0600 / Y 0420</div>
       </div>
+      <div class="mission-bar" aria-label="Story objective" hidden>
+        <div class="mission-summary">
+          <span id="mission-progress" class="mission-progress"></span>
+          <strong id="mission-title"></strong><span id="mission-goal" role="status"></span>
+        </div>
+        <button id="mission-expand" type="button" aria-expanded="false" aria-controls="mission-objectives">Objectives</button>
+        <ol id="mission-objectives" class="mission-objectives" hidden></ol>
+      </div>
     </section>
 
     <footer class="controls">
@@ -99,22 +129,73 @@
       </div>
       <div class="control-tip"><kbd>Mouse</kbd><span>Aim / click to fire</span></div>
       <div class="control-tip"><kbd>R</kbd><span>Reload</span></div>
-      <div class="control-tip"><kbd>E</kbd><span>Talk</span></div>
-      <button id="restart" type="button" disabled>
-        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 1 6.2M4 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        Restart
-      </button>
+      <div class="control-tip"><kbd>E</kbd><span>Talk / advance</span></div>
+      <button id="journal-button" type="button" disabled>Journal · J</button>
+      <button id="pause-button" type="button" disabled>Pause · P</button>
     </footer>
-    <details class="audio-settings">
-      <summary>Audio settings</summary>
-      <div class="audio-settings-grid">
+    <div id="game-menu" class="menu-overlay" role="dialog" aria-modal="true" aria-label="Game menu">
+      <div class="menu-card">
+        <section id="menu-title">
+          <p class="eyebrow">A frontier story</p>
+          <h2 class="title-heading">Dust of the Karamazovs</h2>
+          <p class="menu-intro">The road to Dry Springs waits.</p>
+          <div class="menu-actions">
+            <button type="button" data-action="new">New Game</button>
+            <button id="menu-continue" type="button" data-action="continue" disabled>Continue</button>
+            <button type="button" data-action="load-menu">Load Game</button>
+            <button type="button" data-action="settings">Settings</button>
+          </div>
+        </section>
+        <section id="menu-paused" hidden>
+          <p class="eyebrow">Dry Springs</p><h2>Paused</h2>
+          <div class="menu-actions">
+            <button type="button" data-action="resume">Resume</button>
+            <button type="button" data-action="save-menu">Save Game</button>
+            <button type="button" data-action="load-menu">Load Game</button>
+            <button type="button" data-action="settings">Settings</button>
+            <button type="button" data-action="title">Return to Title</button>
+          </div>
+        </section>
+        <section id="menu-journal" hidden>
+          <p class="eyebrow">Field notes</p><h2>Quest Journal</h2>
+          <div id="journal-entries" class="journal-entries"></div>
+          <div class="menu-actions compact"><button type="button" data-action="journal-close">Close · J</button></div>
+        </section>
+        <section id="menu-settings" hidden>
+          <p class="eyebrow">Preferences</p><h2>Settings</h2>
+          <div class="audio-settings audio-settings-grid">
         <label>Master <input type="range" min="0" max="100" step="1" data-audio-setting="master"><output data-audio-value="master"></output></label>
         <label>Music <input type="range" min="0" max="100" step="1" data-audio-setting="music"><output data-audio-value="music"></output></label>
         <label>Sound effects <input type="range" min="0" max="100" step="1" data-audio-setting="sfx"><output data-audio-value="sfx"></output></label>
         <label>Ambience <input type="range" min="0" max="100" step="1" data-audio-setting="ambient"><output data-audio-value="ambient"></output></label>
         <label class="audio-mute"><input type="checkbox" data-audio-setting="musicMuted"> Mute music</label>
+          <small data-audio-storage-note hidden></small>
+          </div>
+          <div class="menu-actions compact">
+            <button type="button" data-action="reset-audio">Reset Audio Defaults</button>
+            <button type="button" data-action="back">Back</button>
+          </div>
+        </section>
+        <section id="menu-slots" hidden>
+          <p class="eyebrow">Journal</p><h2 id="slots-title">Load Game</h2>
+          <div class="slot-list">
+            <div class="slot-row" id="slot-0"><div><strong>Save Slot 1</strong><small class="slot-detail"></small></div><button type="button" data-action="slot" data-slot="0">Load</button></div>
+            <div class="slot-row" id="slot-1"><div><strong>Save Slot 2</strong><small class="slot-detail"></small></div><button type="button" data-action="slot" data-slot="1">Load</button></div>
+            <div class="slot-row" id="slot-2"><div><strong>Save Slot 3</strong><small class="slot-detail"></small></div><button type="button" data-action="slot" data-slot="2">Load</button></div>
+          </div>
+          <div class="menu-actions compact"><button type="button" data-action="back">Back</button></div>
+        </section>
+        <section id="menu-confirm" hidden>
+          <p class="eyebrow">Confirm action</p><h2>Are you sure?</h2>
+          <p id="confirm-message" class="menu-intro"></p>
+          <div class="menu-actions compact">
+            <button type="button" data-action="confirm-yes">Confirm</button>
+            <button type="button" data-action="back">Cancel</button>
+          </div>
+        </section>
       </div>
-    </details>
+    </div>
+    <div id="menu-toast" class="menu-toast" role="status" aria-live="polite"></div>
   </main>
 </body>
 </html>

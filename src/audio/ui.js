@@ -25,12 +25,9 @@
         for (const output of panel.querySelectorAll("[data-audio-value]")) {
           output.textContent = Math.round(settings.values[output.dataset.audioValue] * 100) + "%";
         }
+        const note = panel.querySelector("[data-audio-storage-note]");
+        if (note) { note.textContent = settings.storageError || ""; note.hidden = !settings.storageError; }
       };
-      listen(panel, "keydown", (event) => {
-        event.stopPropagation();
-        if (event.key === "Escape" && panel.open) { panel.open = false; panel.querySelector("summary").focus(); }
-      });
-      listen(panel, "keyup", (event) => event.stopPropagation());
       this.cleanups.push(settings.subscribe(render));
       render();
     }

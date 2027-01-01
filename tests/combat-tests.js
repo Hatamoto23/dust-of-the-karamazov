@@ -29,7 +29,7 @@
       setVelocity(x, y) { this.velocity = [x, y]; return this; },
       setTexture(key) { this.texture.key = key; return this; },
       setAngle() { return this; }, setAlpha() { return this; },
-      setTint() { return this; }, clearTint() { return this; }
+      setTint() { return this; }, clearTint() { return this; }, destroy() {}
     };
   }
   function setup(obstacles = [], impactRandom = () => 0, startActive = true) {
@@ -77,6 +77,28 @@
     catch (error) { results.push("FAIL " + name + " — " + error.message); }
   }
   function assert(value, message) { if (!value) throw new Error(message); }
+
+  test("Mission enemies stay separate from the territory and restore without duplication", () => {
+    const t = setup([], () => 0, false), c = t.combat;
+    const zone = window.DustEncounter.TRIGGER_ZONE;
+    t.player.x = zone.x + 1; t.player.y = zone.y + 1;
+    c.update(0, 0, false);
+    assert(!c.encounter.activated, "territory suppressed");
+    t.player.x = 610; t.player.y = 420;
+    const ids = ["mission:late_wagon:1", "mission:late_wagon:2"], defeated = [];
+    c.onMissionDefeat = id => defeated.push(id);
+    assert(c.spawnMission(ids, { x: 800, y: 500 }) && !c.spawnMission(ids, { x: 800, y: 500 }), "spawn once");
+    assert(c.applyOutlawDamage(c.outlaws[0], window.DustCombat.BALANCE.outlawHealth, 0) &&
+      !c.applyOutlawDamage(c.outlaws[0], 100, 0) && defeated.length === 1 &&
+      c.encounter.defeated.size === 0, "separate defeat");
+    const saved = c.snapshot(0), restored = setup([], () => 0, false);
+    assert(saved.outlaws.length === 0 && saved.missionOutlaws.length === 2, "separate snapshot");
+    restored.combat.restore(saved, 0);
+    assert(restored.combat.outlaws.length === 2 && restored.combat.outlaws[0].health === 0, "restore");
+    restored.combat.removeMission(ids);
+    assert(!restored.combat.outlaws.length, "cleanup");
+    t.handlers.shutdown(); restored.handlers.shutdown();
+  });
 
   test("Four aim directions and ray intersections", function () {
     const { facingFor, rayRect, rayCircle } = window.DustCombat;
@@ -414,6 +436,26 @@
     t.tick(300);
     assert(enemy.sprite.velocity.every((v) => v === 0) && !enemy.warning, "dead stops");
     t.handlers.shutdown();
+  });
+  test("Session snapshot restores encounter, effects, pickups and timers once", function () {
+    const a = setup();
+    const enemy = a.combat.outlaws[0];
+    a.combat.applyOutlawDamage(enemy, 34, 100);
+    enemy.statuses.apply({ effect: "slow", durationMs: 2000, speedMultiplier: .6, delayMultiplier: 1 }, 100);
+    a.combat.ammo = 2; a.combat.reserve = 15; a.combat.health = 60;
+    a.combat.reload(100);
+    a.combat.ammoDrops.items = [{ id: 1, x: 800, y: 600 }];
+    a.combat.ammoDrops.nextId = 2;
+    const saved = a.combat.snapshot(200);
+    const b = setup([], () => 0, false);
+    b.combat.restore(saved, 0);
+    assert(b.combat.encounter.activated && b.combat.encounter.spawned === 1 &&
+      b.combat.encounter.nextSpawn === saved.encounter.spawnRemaining, "encounter");
+    assert(b.combat.outlaws.length === 1 && b.combat.outlaws[0].health === 66 &&
+      b.combat.outlaws[0].statuses.modifiers(0).speed === .6, "outlaw");
+    assert(b.combat.health === 60 && b.combat.ammo === 2 && b.combat.reserve === 15 &&
+      b.combat.reloadEnd === 1100 && b.combat.ammoDrops.items.length === 1, "player and pickup");
+    a.handlers.shutdown(); b.handlers.shutdown();
   });
   document.getElementById("results").textContent = results.join("\n");
   fixture.remove();

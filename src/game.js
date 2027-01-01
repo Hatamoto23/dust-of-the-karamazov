@@ -3,11 +3,13 @@
   "use strict";
 
   const startup = document.getElementById("startup");
-  const restart = document.getElementById("restart");
+  const pauseButton = document.getElementById("pause-button");
+  const journalButton = document.getElementById("journal-button");
   const status = document.getElementById("status");
   const coordinates = document.getElementById("coordinates");
 
   if (!window.Phaser) {
+    document.getElementById("game-menu").hidden = true;
     startup.textContent = "Phaser could not be loaded. Check your internet connection and reload the page.";
     return;
   }
@@ -16,12 +18,51 @@
   const audioPanel = new window.DustAudioUI.AudioPanel(audio.settings, document.querySelector(".audio-settings"));
   const FIELD = window.DustWorld.FIELD;
   const VIEW = { width: 960, height: 540, zoom: 1.5 };
+  const store = new window.DustSaves.SaveStore();
+  // Kept outside the scene so a retry can retain story decisions.
+  const missions = window.DustMissions.create();
+  const STATES = window.DustMenus.STATES;
+  let field = null, pending = null;
+  const context = () => field && ({ bounds: FIELD, navigation: field.combat.navigation,
+    balance: window.DustCombat.BALANCE, rules: window.DustEncounter.RULES,
+    civilians: window.DustWorld.CIVILIANS, zones: window.DustWorld.ZONES });
+  const menus = new window.DustMenus.Menus({
+    stateChanged(state) {
+      if (field) field.applyMenuState(state);
+      audio.setDucked(state !== STATES.PLAYING && Boolean(field && !field.titleView));
+    },
+    canPause: () => Boolean(field && !field.combat.ended),
+    journal: () => missions.journal(),
+    dialogueKey: (event) => { if (field) field.conversations.key(event); },
+    slots: () => context() ? store.list(context()) : [],
+    latest: () => context() ? store.latest(context()) : null,
+    read: (slot) => context() ? store.read(slot, context()) : { status: "unavailable" },
+    prepare(data) {
+      if (!field) throw new Error("The field is not ready.");
+      window.DustSaves.validate(data, context());
+      field.civilians.prepareRestore(data.civilians);
+    },
+    save(slot) {
+      if (!field || field.combat.ended) throw new Error("No active game.");
+      store.write(slot, field.capture(), context());
+    },
+    start(snapshot) {
+      missions.restore(snapshot && snapshot.missions);
+      pending = { play: true, snapshot }; field.scene.restart();
+    },
+    title() { pending = { play: false, snapshot: null }; field.scene.restart(); },
+    resetAudio: () => audio.settings.set(window.DustAudioSettings.DEFAULTS),
+    zoneName: (id) => ({ town: "Dry Springs", residential: "Residential", outskirts: "Outskirts" })[id] || id
+  });
+  audio.setInputGuard(() => menus.playing && !menus.busy);
+  const pause = () => menus.openPause();
+  const journal = () => menus.openJournal();
+  pauseButton.addEventListener("click", pause);
+  journalButton.addEventListener("click", journal);
   function syncMusicContext(scene) {
     const zone = window.DustAudioSystem.zoneAt(window.DustWorld.ZONES, scene.player);
-    const combat = scene.combat;
-    const tense = !combat.ended && combat.encounter.activated &&
-      (combat.encounter.spawned < window.DustEncounter.RULES.total || combat.outlaws.some((o) => o.health > 0));
-    audio.setContext(zone.id, zone.state, tense);
+    const state = window.DustAudioSystem.musicStateAt(zone, scene.player, scene.layout.bridge, audio.zoneState);
+    audio.setContext(zone.id, state, window.DustAudioSystem.duelActive(scene.combat, window.DustEncounter.RULES.total));
   }
 
   function drawEncounterZone(scene) {
@@ -95,6 +136,8 @@
     }
 
     create() {
+      this.sessionTime = 0;
+      this.titleView = true;
       // Textures survive scene restarts, so generate each only once.
       if (!this.textures.exists("world-solid")) {
         this.textures.addCanvas("world-solid", canvasOf(1, 1));
@@ -135,10 +178,41 @@
 
       this.combat = new window.DustCombat.Combat(this, this.player, this.layout.occluders, solids,
         FIELD, Math.random, this.layout.solids);
+      this.npcProfiles = new window.DustNpcProfiles.ProfileManager(window.DustWorld.CIVILIANS.map((p) => p.npcId));
       this.civilians = new window.DustCivilians.Civilians(this, window.DustWorld.CIVILIANS,
         this.combat.navigation, solids, this.player);
+      this.conversations = new window.DustDialogue.Conversation(this.npcProfiles, () => menus.closeDialogue(),
+        window.DustDialogue.UI_CONFIG);
       this.combat.onNoise = (point, now) => this.civilians.react(point, now);
+      this.combat.onMissionDefeat = (id) => missions.defeat(id);
+      this.missionMarker = this.add.graphics().setDepth(2);
+      this.missionPrompt = document.getElementById("mission-prompt");
+      this.missionNextTry = 0;
+      this.missionMarkerKey = "";
+      this.questUI = new window.DustQuestUI.QuestUI(missions, window.DustWorld, this.layout);
+      this.resolveMissionNpc = (id) => this.civilians.get(id)?.sprite || null;
       this.pickupVisuals = new window.DustPickupVisuals.AmmoPickupVisuals(this);
+      field = this;
+      const request = pending;
+      pending = null;
+      if (request && request.play) {
+        this.titleView = false;
+        if (request.snapshot) {
+          const saved = request.snapshot;
+          this.player.setPosition(saved.player.x, saved.player.y);
+          this.player.body.reset(saved.player.x, saved.player.y);
+          this.facing = saved.player.facing;
+          this.combat.restore(saved.combat, this.sessionTime);
+          this.npcProfiles.restore(saved.npcDialogue);
+          this.civilians.restore(saved.civilians, this.sessionTime);
+        } else if (request.retry) {
+          this.npcProfiles.restore(request.npcDialogue);
+        }
+        menus.transition(STATES.PLAYING);
+        if (request.snapshot) menus.notify("Game Loaded");
+      } else {
+        this.applyMenuState(STATES.TITLE);
+      }
       syncMusicContext(this);
 
       const canvas = this.game.canvas;
@@ -146,16 +220,17 @@
       canvas.setAttribute("aria-label", "Dry Springs game field. Use W A S D to move.");
       const focusField = function () { canvas.focus({ preventScroll: true }); };
       const reset = () => {
+        if (menus.busy) return;
+        menus.busy = true;
+        missions.retry();
+        pending = { play: true, retry: true, npcDialogue: this.npcProfiles.snapshot() };
         this.scene.restart();
-        focusField();
       };
       const clearKeys = () => this.input.keyboard.resetKeys();
       const pauseAudio = () => audio.setSuspended("scene", true);
       const resumeAudio = () => audio.setSuspended("scene", false);
       this.events.on(Phaser.Scenes.Events.PAUSE, pauseAudio);
       this.events.on(Phaser.Scenes.Events.RESUME, resumeAudio);
-      restart.disabled = false;
-      restart.addEventListener("click", reset);
       const retry = document.getElementById("retry");
       retry.addEventListener("click", reset);
       window.addEventListener("blur", clearKeys);
@@ -164,17 +239,126 @@
         this.events.off(Phaser.Scenes.Events.RESUME, resumeAudio);
         resumeAudio();
         this.civilians.destroy();
+        this.conversations.destroy();
         this.worldArt.destroy();
         this.pickupVisuals.destroy();
-        restart.removeEventListener("click", reset);
+        this.questUI.destroy();
         retry.removeEventListener("click", reset);
         document.getElementById("game-over").hidden = true;
         window.removeEventListener("blur", clearKeys);
+        if (field === this) field = null;
       }, this);
       startup.hidden = true;
       status.textContent = "On foot";
       this.writeCoordinates();
-      focusField();
+      menus.ready();
+      if (menus.playing) focusField();
+    }
+
+    canPlay() { return menus.playing && !menus.busy; }
+
+    capture() {
+      const zone = window.DustAudioSystem.zoneAt(window.DustWorld.ZONES, this.player);
+      return { player: { x: this.player.x, y: this.player.y, facing: this.facing }, zone: zone.id,
+        combat: this.combat.snapshot(this.sessionTime), missions: missions.save(), civilians: this.civilians.snapshot(this.sessionTime),
+        npcDialogue: this.npcProfiles.snapshot() };
+    }
+
+    missionResult(result) {
+      if (!result) return;
+      for (const effect of result.effects) this.npcProfiles.storyEffect(effect, result.effectKey);
+      menus.notify(result.message);
+    }
+
+    updateMission(now) {
+      let c = missions.current();
+      if (!this.combat.ended && c && c.step.type === "go" &&
+        Math.hypot(this.player.x - c.step.x, this.player.y - c.step.y) <= c.step.r) {
+        this.missionResult(missions.complete("go")); c = missions.current();
+      }
+      if (!this.combat.ended && c && c.step.type === "fight") {
+        const encounter = missions.state.encounter;
+        if (encounter && encounter.defeated.length === encounter.ids.length) {
+          this.combat.removeMission(encounter.ids);
+          this.missionResult(missions.complete("fight")); c = missions.current();
+        } else if (!encounter && now >= this.missionNextTry &&
+          Math.hypot(this.player.x - c.step.x, this.player.y - c.step.y) <= 110) {
+          const ids = missions.plannedIds();
+          const occupied = this.civilians.people.map((p) => p.sprite);
+          if (this.combat.spawnMission(ids, c.step, occupied)) {
+            missions.startFight(ids);
+            menus.notify("Encounter started");
+          } else this.missionNextTry = now + 500;
+        }
+      }
+      const step = c && c.step;
+      const located = !this.combat.ended && step && ["go", "inspect", "fight"].includes(step.type) &&
+        !(step.type === "fight" && missions.state.encounter);
+      const markerKey = located ? step.x + "," + step.y : "";
+      this.missionMarker.setVisible(Boolean(located));
+      if (markerKey !== this.missionMarkerKey) {
+        this.missionMarker.clear();
+        this.missionMarkerKey = markerKey;
+        if (located) {
+          this.missionMarker.lineStyle(2, 0xf0c574, .9).strokeCircle(step.x, step.y + 7, 15);
+          this.missionMarker.lineStyle(1, 0xf0c574, .45).strokeCircle(step.x, step.y + 7, 22);
+        }
+      }
+      const inspect = located && step.type === "inspect" &&
+        Math.hypot(this.player.x - step.x, this.player.y - step.y) <= step.r &&
+        this.combat.navigation.clearSegment(this.player, step);
+      this.missionPrompt.hidden = !inspect;
+      if (inspect) {
+        const camera = this.cameras.main;
+        const x = (step.x - camera.worldView.x) * camera.zoom / camera.width * 100;
+        const y = (step.y - 20 - camera.worldView.y) * camera.zoom / camera.height * 100;
+        this.missionPrompt.textContent = "[E] Examine tracks";
+        this.missionPrompt.style.left = Math.max(12, Math.min(88, x)) + "%";
+        this.missionPrompt.style.top = Math.max(7, Math.min(92, y)) + "%";
+      }
+      return inspect ? step : null;
+    }
+
+    openMissionDialogue(step, target, portrait) {
+      const c = missions.current(), token = c && c.mission.id + ":" + missions.state.step;
+      if (!c || !menus.openDialogue()) return false;
+      const node = { line: missions.line(step), options: step.options };
+      const opened = this.conversations.openScripted(target, node, portrait, (answer) => {
+        const current = missions.current();
+        if (!current || current.mission.id + ":" + missions.state.step !== token) return;
+        this.missionResult(step.options ? missions.choose(answer) : missions.complete(step.type));
+      });
+      if (!opened) menus.closeDialogue();
+      return opened;
+    }
+
+    applyMenuState(state) {
+      const camera = this.cameras.main;
+      if (state === STATES.TITLE) this.titleView = true;
+      if (state === STATES.PLAYING) this.titleView = false;
+      this.playerVisual.sprite.setVisible(!this.titleView);
+      for (const person of this.civilians.people) person.sprite.setVisible(!this.titleView);
+      this.input.keyboard.resetKeys();
+      this.player.setVelocity(0, 0);
+      this.missionMarker.setVisible(false);
+      this.missionPrompt.hidden = true;
+      this.questUI.visible(state === STATES.PLAYING);
+      if (state !== STATES.DIALOGUE) this.conversations.close(false);
+      if (state === STATES.PLAYING && !this.combat.ended) {
+        this.physics.world.resume();
+        this.playerVisual.sprite.anims.resume();
+        camera.startFollow(this.player, true, 1, 1);
+      } else {
+        this.physics.world.pause();
+        this.playerVisual.sprite.anims.pause();
+        this.civilians.clearInteraction();
+        this.combat.leave();
+        if (this.titleView) { camera.stopFollow(); camera.centerOn(400, 310); }
+      }
+      pauseButton.disabled = state !== STATES.PLAYING;
+      journalButton.disabled = state !== STATES.PLAYING;
+      audio.setDucked(state !== STATES.PLAYING && !this.titleView);
+      if (state === STATES.PLAYING) this.game.canvas.focus({ preventScroll: true });
     }
 
     writeCoordinates() {
@@ -185,9 +369,17 @@
 
     update(time, delta) {
       if (!this.player) return;
-      const panelFocused = audioPanel.isFocused();
-      if (panelFocused) this.input.keyboard.resetKeys();
-      const controlsOff = this.combat.ended || panelFocused;
+      audio.update(delta);
+      if (menus.state === STATES.DIALOGUE) {
+        if (!this.conversations.active) menus.closeDialogue();
+        else if (this.conversations.active.id && !this.civilians.get(this.conversations.active.id)) this.conversations.close();
+        else this.conversations.update(delta);
+        return;
+      }
+      if (!this.canPlay()) return;
+      this.sessionTime += Number.isFinite(delta) ? Math.max(0, delta) : 0;
+      const now = this.sessionTime;
+      const controlsOff = this.combat.ended;
       const x = controlsOff ? 0 : Number(this.keys.D.isDown) - Number(this.keys.A.isDown);
       const y = controlsOff ? 0 : Number(this.keys.S.isDown) - Number(this.keys.W.isDown);
       const length = Math.hypot(x, y);
@@ -197,12 +389,39 @@
       } else {
         this.player.setVelocity(0, 0);
       }
-      this.combat.update(time, delta);
-      this.civilians.update(time, this.player, !this.combat.ended && !panelFocused);
-      this.worldArt.update(time);
+      this.combat.update(now, delta, !missions.active());
+      const inspect = this.updateMission(now);
+      this.questUI.update(this.player, this.facing, this.resolveMissionNpc, delta);
       syncMusicContext(this);
-      audio.update(delta);
-      this.pickupVisuals.update(this.combat.ammoDrops.items, time);
+      const target = this.civilians.update(now, this.player, !this.combat.ended);
+      const talk = Phaser.Input.Keyboard.JustDown(this.civilians.talkKey);
+      if (inspect && talk && menus.openDialogue()) {
+        this.conversations.openScripted({ name: "Wagon tracks", roleLabel: "Investigation", mood: "—" },
+          { line: missions.line(inspect) }, null, () => this.missionResult(missions.complete("inspect")));
+        return;
+      }
+      if (target && talk) {
+        const portrait = this.textures.get(target.sprite.texture.key).getSourceImage();
+        const context = window.DustDialogue.worldContext(this);
+        const current = missions.current(), step = current && current.step;
+        if (step && step.npc === target.def.npcId) {
+          const normal = this.combat.encounter;
+          const busyTerritory = normal.activated && (normal.spawned < window.DustEncounter.RULES.total ||
+            this.combat.outlaws.some((o) => typeof o.id === "number" && o.health > 0));
+          if (step.type === "offer" && busyTerritory) {
+            if (menus.openDialogue()) this.conversations.openScripted(this.npcProfiles.get(target.def.npcId),
+              { line: "Finish the trouble in the territory first. Then we can speak of the wagon." }, portrait, () => {});
+          } else this.openMissionDialogue(step, this.npcProfiles.get(target.def.npcId), portrait);
+          return;
+        }
+        context.storyGreeting = missions.greeting(target.def.npcId);
+        if (menus.openDialogue()) {
+          if (!this.conversations.open(target.def.npcId, context, portrait)) menus.closeDialogue();
+          return;
+        }
+      }
+      this.worldArt.update(now);
+      this.pickupVisuals.update(this.combat.ammoDrops.items, now);
       const pointer = this.input.activePointer;
       const pointerMoved = pointer.x !== this.lastPointer.x || pointer.y !== this.lastPointer.y;
       // Movement owns the walk direction. While standing, a moved cursor turns the idle pose.
@@ -216,9 +435,9 @@
       this.playerVisual.update(x, y, this.facing);
       const label = length ? "Walking" : "On foot";
       if (status.textContent !== label) status.textContent = label;
-      if (time - this.lastReadout > 120) {
+      if (now - this.lastReadout > 120) {
         this.writeCoordinates();
-        this.lastReadout = time;
+        this.lastReadout = now;
       }
     }
   }
@@ -237,8 +456,16 @@
       physics: { default: "arcade", arcade: { debug: false } },
       scene: [FieldScene]
     });
-    game.events.once(Phaser.Core.Events.DESTROY, () => { audioPanel.destroy(); audio.destroy(); });
+    game.events.once(Phaser.Core.Events.DESTROY, () => {
+      pauseButton.removeEventListener("click", pause);
+      journalButton.removeEventListener("click", journal);
+      menus.destroy(); audioPanel.destroy(); audio.destroy();
+    });
   } catch (error) {
+    pauseButton.removeEventListener("click", pause);
+    journalButton.removeEventListener("click", journal);
+    menus.destroy();
+    document.getElementById("game-menu").hidden = true;
     audioPanel.destroy();
     audio.destroy();
     startup.hidden = false;

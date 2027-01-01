@@ -6,6 +6,7 @@
   <title>Dust of the Karamazovs — Field Test</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+  <script defer src="src/encounter.js"></script>
   <script defer src="src/combat.js"></script>
   <script defer src="src/game.js"></script>
 </head>
@@ -23,7 +24,7 @@
         <p class="eyebrow">Frontier field test</p>
         <h1>Dust of the Karamazovs</h1>
       </div>
-      <div class="build-tag"><span class="tag-dot"></span> Milestone 02</div>
+      <div class="build-tag"><span class="tag-dot"></span> Milestone 03</div>
     </header>
 
     <section class="frame" aria-label="Playable field test">
@@ -52,6 +53,14 @@
             <button id="retry" type="button">Restart encounter</button>
           </div>
         </div>
+        <div id="victory" class="game-over victory" role="dialog" aria-modal="true" aria-labelledby="victory-title" hidden>
+          <div class="game-over-card">
+            <p class="eyebrow">Encounter complete</p>
+            <h2 id="victory-title">VICTORY</h2>
+            <p>The dust settles. You survived the gunfight.</p>
+            <button id="play-again" type="button">Play Again</button>
+          </div>
+        </div>
       </div>
       <div class="combat-bar" aria-label="Combat status">
         <div class="health-readout">
@@ -60,6 +69,7 @@
           <span id="health-value">100 / 100</span>
         </div>
         <div class="ammo-readout"><span class="combat-label">Revolver</span><strong id="ammo">6 / 24</strong></div>
+        <div class="ammo-readout"><span class="combat-label">Outlaws</span><strong id="outlaw-count">0 / 5 defeated</strong></div>
         <div id="combat-message" class="combat-message" role="status" aria-live="polite">Ready</div>
       </div>
       <div class="field-bar">

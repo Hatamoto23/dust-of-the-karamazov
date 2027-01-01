@@ -148,6 +148,7 @@ h1 {
 .game-over-card h2 { margin: 4px 0; font: 600 32px Georgia, serif; }
 .game-over-card p:not(.eyebrow) { margin: 8px 0 16px; }
 .game-over-card button { margin: 0; }
+.victory h2 { color: #e7bb72; letter-spacing: .08em; }
 .combat-bar {
   min-height: 46px;
   display: flex;

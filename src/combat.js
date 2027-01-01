@@ -5,7 +5,6 @@
   const BALANCE = Object.freeze({
     capacity: 6, reserve: 24, reloadMs: 1200, shotRange: 340,
     shotDamage: 34, playerHealth: 100, outlawHealth: 100,
-    outlawX: 700, outlawY: 430, patrolLeft: 680, patrolRight: 712,
     patrolSpeed: 26, attackRange: 225, attackIntervalMs: 1700,
     warningMs: 400, attackDamage: 20, targetRadius: 12
   });
@@ -45,19 +44,19 @@
   }
 
   class Combat {
-    constructor(scene, player, obstacles, solids) {
+    constructor(scene, player, obstacles, solids, bounds = { width: 1280, height: 800 }) {
       this.scene = scene;
       this.player = player;
       this.obstacles = obstacles;
       this.health = BALANCE.playerHealth;
-      this.enemyHealth = BALANCE.outlawHealth;
+      this.encounter = new window.DustEncounter.Encounter(scene.time.now);
+      this.outlaws = [];
+      this.solids = solids;
+      this.bounds = bounds;
       this.ammo = BALANCE.capacity;
       this.reserve = BALANCE.reserve;
       this.reloadEnd = 0;
-      this.nextAttack = scene.time.now + BALANCE.attackIntervalMs;
-      this.warning = null;
-      this.patrolDirection = 1;
-      this.gameOver = false;
+      this.clockStarted = false;
       this.inField = false;
       this.effects = [];
       this.labels = [];
@@ -70,21 +69,13 @@
 
       this.hud = {};
       for (const id of ["health-meter", "health-fill", "health-value", "ammo", "combat-message",
-        "game-over", "retry", "damage-flash"]) this.hud[id] = document.getElementById(id);
+        "game-over", "retry", "damage-flash", "victory", "play-again", "outlaw-count"]) this.hud[id] = document.getElementById(id);
       this.hud["game-over"].hidden = true;
+      this.hud.victory.hidden = true;
       this.hud["damage-flash"].style.opacity = "0";
-      this.enemy = scene.physics.add.sprite(BALANCE.outlawX, BALANCE.outlawY, "outlaw-left-0");
-      this.enemy.body.setSize(12, 10);
-      this.enemy.body.setOffset(6, 17);
-      this.enemy.setCollideWorldBounds(true);
-      scene.physics.add.collider(this.enemy, solids);
-      scene.physics.add.collider(player, this.enemy);
       this.paint = scene.add.graphics().setDepth(10000);
       this.enemyPaint = scene.add.graphics().setDepth(9998);
-      this.enemyLabel = scene.add.text(0, 0, "OUTLAW", {
-        fontFamily: "Arial, sans-serif", fontSize: "9px", fontStyle: "bold",
-        color: "#ffe6b4", stroke: "#382419", strokeThickness: 3
-      }).setOrigin(0.5, 1).setDepth(9999);
+      this.encounter.tick(scene.time.now, (id) => this.spawn(id));
       this.reloadKey = scene.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
       const canvas = scene.game.canvas;
       this.enter = () => { this.inField = true; canvas.classList.add("aiming"); };
@@ -95,7 +86,7 @@
         }
       };
       this.down = (pointer) => {
-        if (pointer.button !== 0 || this.gameOver) return;
+        if (pointer.button !== 0 || this.ended) return;
         this.enter();
         canvas.focus({ preventScroll: true });
         this.fire(pointer, scene.time.now);
@@ -112,8 +103,55 @@
         scene.input.off("pointerdown", this.down);
         this.effects.length = 0;
         this.labels.length = 0;
+        this.outlaws.length = 0;
       });
       this.refreshHud(scene.time.now);
+    }
+
+    get gameOver() { return this.encounter.phase === "lost"; }
+    get ended() { return this.encounter.phase !== "active"; }
+
+    spawn(id) {
+      const point = window.DustEncounter.chooseSpawn(this.bounds, this.obstacles, this.outlaws,
+        this.player, id === 1);
+      if (!point) return false;
+      const sprite = this.scene.physics.add.sprite(point.x, point.y, "outlaw-left-0");
+      sprite.body.setSize(12, 10);
+      sprite.body.setOffset(6, 17);
+      sprite.setCollideWorldBounds(true);
+      this.scene.physics.add.collider(sprite, this.solids);
+      this.scene.physics.add.collider(this.player, sprite);
+      for (const other of this.outlaws) {
+        if (other.health > 0) this.scene.physics.add.collider(sprite, other.sprite);
+      }
+      const label = this.scene.add.text(0, 0, "OUTLAW", {
+        fontFamily: "Arial, sans-serif", fontSize: "9px", fontStyle: "bold",
+        color: "#ffe6b4", stroke: "#382419", strokeThickness: 3
+      }).setOrigin(0.5, 1).setDepth(9999);
+      this.outlaws.push({
+        id, sprite, label, health: BALANCE.outlawHealth, warning: null,
+        nextAttack: this.scene.time.now + BALANCE.attackIntervalMs,
+        homeX: point.x, homeY: point.y, direction: id % 4, turnAt: 0, hitUntil: 0
+      });
+      return true;
+    }
+
+    finish(phase) {
+      for (const outlaw of this.outlaws) {
+        outlaw.warning = null;
+        outlaw.sprite.setVelocity(0, 0);
+      }
+      this.player.setVelocity(0, 0);
+      this.scene.physics.world.pause();
+      this.reloadEnd = 0;
+      this.leave();
+      if (phase === "won") {
+        this.hud.victory.hidden = false;
+        this.hud["play-again"].focus();
+      } else {
+        this.hud["game-over"].hidden = false;
+        this.hud.retry.focus();
+      }
     }
 
     notify(message, now, duration = 1000) {
@@ -131,7 +169,7 @@
         const d = rayCircle(x, y, dx, dy, target.x, target.y, BALANCE.targetRadius, range);
         if (d < distance) { distance = d; hit = true; }
       }
-      return { x: x + dx * distance, y: y + dy * distance, hit };
+      return { x: x + dx * distance, y: y + dy * distance, hit, distance };
     }
 
     effect(kind, data, now, duration) {
@@ -149,6 +187,7 @@
     }
 
     fire(pointer, now) {
+      if (this.ended) return;
       if (this.reloadEnd) { this.notify("Reloading…", now); return; }
       if (this.ammo <= 0) { this.notify(this.reserve ? "Cylinder empty — press R" : "Out of ammunition", now); return; }
       const point = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
@@ -156,23 +195,34 @@
       const length = Math.hypot(dx, dy);
       if (length < 1) return;
       this.ammo--;
-      const end = this.trace(this.player.x, this.player.y, dx / length, dy / length,
-        BALANCE.shotRange, this.enemyHealth > 0 ? this.enemy : null);
+      let end = this.trace(this.player.x, this.player.y, dx / length, dy / length, BALANCE.shotRange, null);
+      let target = null;
+      for (const outlaw of this.outlaws) {
+        if (outlaw.health <= 0) continue;
+        const candidate = this.trace(this.player.x, this.player.y, dx / length, dy / length, BALANCE.shotRange, outlaw.sprite);
+        if (candidate.hit && (!target || candidate.distance < end.distance)) {
+          target = outlaw;
+          end = candidate;
+        }
+      }
       this.effect("shot", { x: this.player.x, y: this.player.y, ex: end.x, ey: end.y, enemy: false }, now, 120);
-      if (end.hit) {
-        this.enemyHealth = Math.max(0, this.enemyHealth - BALANCE.shotDamage);
+      if (target) {
+        target.health = Math.max(0, target.health - BALANCE.shotDamage);
         this.effect("hit", { x: end.x, y: end.y }, now, 260);
-        this.floatingText("−" + BALANCE.shotDamage, this.enemy.x, this.enemy.y - 26, now);
-        if (this.enemyHealth === 0) {
-          this.warning = null;
-          this.enemy.setVelocity(0, 0);
-          this.enemy.setAngle(90).setAlpha(.72);
-          this.enemy.body.enable = false;
-          this.effect("fall", { x: this.enemy.x, y: this.enemy.y }, now, 650);
-          this.notify("Outlaw defeated — restart to replay", now, 5000);
+        this.floatingText("−" + BALANCE.shotDamage, target.sprite.x, target.sprite.y - 26, now);
+        if (target.health === 0) {
+          target.warning = null;
+          target.sprite.setVelocity(0, 0);
+          target.sprite.setAngle(90).setAlpha(.72);
+          target.sprite.body.enable = false;
+          target.label.setVisible(false);
+          this.effect("fall", { x: target.sprite.x, y: target.sprite.y }, now, 650);
+          const won = this.encounter.recordDefeat(target.id);
+          this.notify("Outlaw defeated", now);
+          if (won) this.finish("won");
         } else {
-          this.enemyHitUntil = now + 180;
-          this.enemy.setTint(0xff7963);
+          target.hitUntil = now + 180;
+          target.sprite.setTint(0xff7963);
           this.notify("Hit", now, 450);
         }
       } else if (this.ammo === 0) {
@@ -182,7 +232,7 @@
     }
 
     reload(now) {
-      if (this.reloadEnd || this.gameOver) return;
+      if (this.reloadEnd || this.ended) return;
       if (this.ammo === BALANCE.capacity) { this.notify("Cylinder full", now); return; }
       if (!this.reserve) { this.notify("Out of ammunition", now); return; }
       this.reloadEnd = now + BALANCE.reloadMs;
@@ -190,70 +240,90 @@
     }
 
     damage(amount, now) {
-      if (this.gameOver) return;
+      if (this.ended) return;
       this.health = Math.max(0, this.health - amount);
       this.damageUntil = now + 240;
       this.notify("Hit! Find cover or move", now, 1000);
       if (this.health === 0) {
-        this.gameOver = true;
-        this.warning = null;
-        this.reloadEnd = 0;
-        this.player.setVelocity(0, 0);
-        this.enemy.setVelocity(0, 0);
-        this.scene.physics.world.pause();
-        this.hud["game-over"].hidden = false;
-        this.hud.retry.focus();
-        this.leave();
+        if (this.encounter.lose()) this.finish("lost");
       }
     }
 
-    updateEnemy(now) {
-      if (this.enemyHealth <= 0) return;
-      if (this.enemyHitUntil && now >= this.enemyHitUntil) {
-        this.enemy.clearTint();
-        this.enemyHitUntil = 0;
+    // Local wandering uses short steps and the same solid footprints as physics.
+    // It does not choose tactical positions.
+    wander(outlaw, now) {
+      const sprite = outlaw.sprite;
+      const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+      const clear = function (x, y) {
+        return Math.abs(x - outlaw.homeX) <= 42 && Math.abs(y - outlaw.homeY) <= 42 &&
+          x >= 18 && y >= 18 && x <= this.bounds.width - 18 && y <= this.bounds.height - 18 &&
+          !this.obstacles.some(function (o) {
+            return x + 8 > o.x && x - 8 < o.x + o.width && y + 10 > o.y && y - 8 < o.y + o.height;
+          });
+      }.bind(this);
+      let direction = directions[outlaw.direction];
+      if (now >= outlaw.turnAt || !clear(sprite.x + direction[0] * 16, sprite.y + direction[1] * 16)) {
+        for (let i = 0; i < 4; i++) {
+          outlaw.direction = (outlaw.direction + 1) % 4;
+          direction = directions[outlaw.direction];
+          if (clear(sprite.x + direction[0] * 16, sprite.y + direction[1] * 16)) break;
+        }
+        outlaw.turnAt = now + 900 + outlaw.id * 100;
       }
-      const dx = this.player.x - this.enemy.x, dy = this.player.y - this.enemy.y;
+      if (clear(sprite.x + direction[0] * 16, sprite.y + direction[1] * 16)) {
+        sprite.setVelocity(direction[0] * BALANCE.patrolSpeed, direction[1] * BALANCE.patrolSpeed);
+      } else {
+        sprite.setVelocity(0, 0);
+      }
+    }
+
+    updateEnemy(outlaw, now) {
+      if (outlaw.health <= 0) return;
+      const enemy = outlaw.sprite;
+      if (outlaw.hitUntil && now >= outlaw.hitUntil) {
+        enemy.clearTint();
+        outlaw.hitUntil = 0;
+      }
+      this.wander(outlaw, now);
+      const dx = this.player.x - enemy.x, dy = this.player.y - enemy.y;
       const distance = Math.hypot(dx, dy);
       const inRange = distance <= BALANCE.attackRange;
-      if (this.warning && !inRange) this.warning = null;
+      if (outlaw.warning && !inRange) outlaw.warning = null;
       if (inRange) {
-        this.enemy.setVelocity(0, 0);
-        if (!this.warning && now >= this.nextAttack) {
-          this.warning = { x: this.player.x, y: this.player.y, end: now + BALANCE.warningMs };
+        if (!outlaw.warning && now >= outlaw.nextAttack) {
+          outlaw.warning = { x: this.player.x, y: this.player.y, end: now + BALANCE.warningMs };
         }
-        if (this.warning && now >= this.warning.end) {
-          const ax = this.warning.x - this.enemy.x, ay = this.warning.y - this.enemy.y;
+        if (outlaw.warning && now >= outlaw.warning.end) {
+          const ax = outlaw.warning.x - enemy.x, ay = outlaw.warning.y - enemy.y;
           const length = Math.hypot(ax, ay);
           if (length > 0) {
-            const end = this.trace(this.enemy.x, this.enemy.y, ax / length, ay / length,
+            const end = this.trace(enemy.x, enemy.y, ax / length, ay / length,
               Math.min(BALANCE.attackRange, length + BALANCE.targetRadius), this.player);
-            this.effect("shot", { x: this.enemy.x, y: this.enemy.y, ex: end.x, ey: end.y, enemy: true }, now, 140);
+            this.effect("shot", { x: enemy.x, y: enemy.y, ex: end.x, ey: end.y, enemy: true }, now, 140);
             if (end.hit) this.damage(BALANCE.attackDamage, now);
           }
-          this.warning = null;
-          this.nextAttack = now + BALANCE.attackIntervalMs;
+          outlaw.warning = null;
+          outlaw.nextAttack = now + BALANCE.attackIntervalMs;
         }
-      } else {
-        if (this.enemy.x >= BALANCE.patrolRight || this.enemy.body.blocked.right) this.patrolDirection = -1;
-        if (this.enemy.x <= BALANCE.patrolLeft || this.enemy.body.blocked.left) this.patrolDirection = 1;
-        this.enemy.setVelocity(this.patrolDirection * BALANCE.patrolSpeed, 0);
       }
-      const direction = inRange ? facingFor(dx, dy) : (this.patrolDirection > 0 ? "right" : "left");
-      const texture = "outlaw-" + direction + "-" + (inRange ? 0 : Math.floor(now / 170) % 2);
-      if (this.enemy.texture.key !== texture) this.enemy.setTexture(texture);
+      const direction = inRange ? facingFor(dx, dy) : ["right", "down", "left", "up"][outlaw.direction];
+      const texture = "outlaw-" + direction + "-" + Math.floor(now / 170) % 2;
+      if (enemy.texture.key !== texture) enemy.setTexture(texture);
+      enemy.setDepth(Math.round(enemy.y + 15));
     }
 
     refreshHud(now) {
-      const message = this.gameOver ? "Game over" : this.reloadEnd ? "Reloading…" :
-        now < this.noticeUntil ? this.notice : this.enemyHealth <= 0 ? "Outlaw defeated" : "Ready";
-      const key = [this.health, this.ammo, this.reserve, message].join("|");
+      const message = this.gameOver ? "Game over" : this.ended ? "Victory" : this.reloadEnd ? "Reloading…" :
+        now < this.noticeUntil ? this.notice : this.encounter.defeated.size === this.encounter.spawned ? "Waiting for next outlaw…" : "Ready";
+      const key = [this.health, this.ammo, this.reserve, this.encounter.spawned, this.encounter.defeated.size, message].join("|");
       if (key === this.lastHud) return;
       this.lastHud = key;
       this.hud["health-meter"].setAttribute("aria-valuenow", String(this.health));
       this.hud["health-fill"].style.width = (100 * this.health / BALANCE.playerHealth) + "%";
       this.hud["health-value"].textContent = this.health + " / " + BALANCE.playerHealth;
       this.hud.ammo.textContent = this.ammo + " / " + this.reserve;
+      this.hud["outlaw-count"].textContent = this.encounter.defeated.size + " / " + window.DustEncounter.RULES.total +
+        " defeated · " + this.encounter.spawned + " spawned";
       this.hud["combat-message"].textContent = message;
     }
 
@@ -261,18 +331,17 @@
       const g = this.paint;
       g.clear();
       this.enemyPaint.clear();
-      if (this.enemyHealth > 0) {
-        const x = this.enemy.x, y = this.enemy.y - 22;
+      for (const outlaw of this.outlaws) {
+        if (outlaw.health <= 0) { outlaw.label.setVisible(false); continue; }
+        const x = outlaw.sprite.x, y = outlaw.sprite.y - 22;
         this.enemyPaint.fillStyle(0x382419, 1).fillRect(x - 20, y - 5, 40, 5);
-        this.enemyPaint.fillStyle(0xd67a56, 1).fillRect(x - 19, y - 4, 38 * this.enemyHealth / BALANCE.outlawHealth, 3);
-        this.enemyLabel.setPosition(x, y - 7).setVisible(true);
-        if (this.warning) {
-          const p = this.warning;
-          g.lineStyle(2, 0xffb34d, .7).beginPath().moveTo(this.enemy.x, this.enemy.y).lineTo(p.x, p.y).strokePath();
+        this.enemyPaint.fillStyle(0xd67a56, 1).fillRect(x - 19, y - 4, 38 * outlaw.health / BALANCE.outlawHealth, 3);
+        outlaw.label.setPosition(x, y - 7).setVisible(true);
+        if (outlaw.warning) {
+          const p = outlaw.warning;
+          g.lineStyle(2, 0xffb34d, .7).beginPath().moveTo(x, y + 22).lineTo(p.x, p.y).strokePath();
           g.lineStyle(2, 0xffb34d, .9).strokeCircle(p.x, p.y, 13);
         }
-      } else {
-        this.enemyLabel.setVisible(false);
       }
       this.effects = this.effects.filter((effect) => {
         if (now >= effect.end) return false;
@@ -293,7 +362,7 @@
         label.object.setY(label.y - (now - label.start) * .025);
         return true;
       });
-      if (this.inField && !this.gameOver && this.aim) {
+      if (this.inField && !this.ended && this.aim) {
         const { x, y } = this.aim;
         const z = this.scene.cameras.main.zoom;
         g.lineStyle(3 / z, 0x39251a, .9).strokeCircle(x, y, 8 / z);
@@ -316,7 +385,16 @@
     }
 
     update(now) {
-      if (!this.gameOver) {
+      if (!this.clockStarted) {
+        this.clockStarted = true;
+        // Anchor intervals to the first update, even after a slow page load.
+        if (this.encounter.spawned === 1 && !this.ended) {
+          this.encounter.nextSpawn = now + window.DustEncounter.RULES.intervalMs;
+          this.outlaws[0].nextAttack = now + BALANCE.attackIntervalMs;
+        }
+      }
+      if (!this.ended) {
+        this.encounter.tick(now, (id) => this.spawn(id));
         if (Phaser.Input.Keyboard.JustDown(this.reloadKey)) this.reload(now);
         if (this.reloadEnd && now >= this.reloadEnd) {
           const amount = Math.min(BALANCE.capacity - this.ammo, this.reserve);
@@ -325,7 +403,10 @@
           this.reloadEnd = 0;
           this.notify("Reloaded", now, 600);
         }
-        this.updateEnemy(now);
+        for (const outlaw of this.outlaws) {
+          if (this.ended) break;
+          this.updateEnemy(outlaw, now);
+        }
         if (this.inField) {
           const pointer = this.scene.input.activePointer;
           this.aim = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);

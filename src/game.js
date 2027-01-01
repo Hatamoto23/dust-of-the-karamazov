@@ -316,7 +316,7 @@
       const obstacles = SCENERY.map(function (item) {
         return { x: item[1], y: item[2], width: SIZES[item[0]][0], height: SIZES[item[0]][1] };
       });
-      this.combat = new window.DustCombat.Combat(this, this.player, obstacles, solids);
+      this.combat = new window.DustCombat.Combat(this, this.player, obstacles, solids, FIELD);
 
       const canvas = this.game.canvas;
       canvas.tabIndex = 0;
@@ -330,12 +330,16 @@
       restart.disabled = false;
       restart.addEventListener("click", reset);
       const retry = document.getElementById("retry");
+      const playAgain = document.getElementById("play-again");
       retry.addEventListener("click", reset);
+      playAgain.addEventListener("click", reset);
       window.addEventListener("blur", clearKeys);
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, function () {
         restart.removeEventListener("click", reset);
         retry.removeEventListener("click", reset);
+        playAgain.removeEventListener("click", reset);
         document.getElementById("game-over").hidden = true;
+        document.getElementById("victory").hidden = true;
         window.removeEventListener("blur", clearKeys);
       });
       startup.hidden = true;
@@ -352,8 +356,8 @@
 
     update(time) {
       if (!this.player) return;
-      const x = this.combat.gameOver ? 0 : Number(this.keys.D.isDown) - Number(this.keys.A.isDown);
-      const y = this.combat.gameOver ? 0 : Number(this.keys.S.isDown) - Number(this.keys.W.isDown);
+      const x = this.combat.ended ? 0 : Number(this.keys.D.isDown) - Number(this.keys.A.isDown);
+      const y = this.combat.ended ? 0 : Number(this.keys.S.isDown) - Number(this.keys.W.isDown);
       const length = Math.hypot(x, y);
       if (length) {
         this.player.setVelocity(x / length * FIELD.speed, y / length * FIELD.speed);

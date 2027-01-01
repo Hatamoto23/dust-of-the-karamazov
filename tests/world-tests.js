@@ -60,7 +60,7 @@
       textures.has("world-bridge") && images.includes("world-bridge"), "layers");
   });
 
-  test("Civilians patrol, react and converse without joining the encounter", () => {
+  test("Civilians patrol, react and select nearby visible conversation targets", () => {
     const keys = [], textures = new Map();
     const scene = {
       time: { now: 0 },
@@ -68,8 +68,9 @@
         get(k) { return textures.get(k); } },
       input: { keyboard: { addKey() { const key = { pressed: false }; keys.push(key); return key; } } },
       physics: { add: { collider() {}, sprite(x, y, key) {
-        return { x, y, texture: { key }, body: { setSize() {}, setOffset() {}, setImmovable() {} },
+        return { x, y, texture: { key }, body: { setSize() {}, setOffset() {}, setImmovable() {}, reset() {} },
           setCollideWorldBounds() {}, setVelocity(a, b) { this.velocity = [a, b]; },
+          setPosition(a, b) { this.x = a; this.y = b; },
           setTexture(k) { this.texture.key = k; }, setDepth() {}, destroy() {} };
       } } }
     };
@@ -83,11 +84,28 @@
     people.react({ x: first.sprite.x + 10, y: first.sprite.y }, 10002);
     people.update(10003, player, true);
     assert(first.sprite.velocity.every((v) => v === 0), "danger pause");
-    player.x = first.sprite.x; player.y = first.sprite.y; keys[0].pressed = true;
-    people.update(10004, player, true);
-    assert(people.talking === first && !document.getElementById("civilian-dialogue").hidden, "talk");
-    keys[1].pressed = true; people.update(10005, player, true);
-    assert(!people.talking && document.getElementById("civilian-dialogue").hidden, "close");
+    player.x = first.sprite.x; player.y = first.sprite.y;
+    assert(people.update(10004, player, true) === first && !people.prompt.hidden, "nearby target");
+    people.update(10005, player, false);
+    assert(!people.target && people.prompt.hidden, "interaction disabled");
+    const second = people.people[1];
+    second.sprite.setPosition(first.sprite.x + 20, first.sprite.y);
+    player.x = first.sprite.x + 19;
+    assert(people.selectTarget(player) === second, "nearest target");
+    player.x = second.sprite.x + 49;
+    assert(people.selectTarget(player) === second, "retained near edge");
+    player.x = second.sprite.x + 60;
+    assert(!people.selectTarget(player) && people.prompt.hidden, "out of range");
+    player.x = first.sprite.x;
+    const navigation = people.nav;
+    people.nav = { clearSegment() { return false; } };
+    assert(!people.selectTarget(player) && people.prompt.hidden, "blocked line of sight");
+    people.nav = navigation;
+    const saved = people.snapshot(10005);
+    first.sprite.x += 50;
+    people.restore(saved, 0);
+    assert(first.sprite.x === saved[0].x && first.state === saved[0].state &&
+      people.people.length === saved.length, "restore patrol without duplication");
     people.destroy();
   });
   document.getElementById("results").textContent = results.join("\n");

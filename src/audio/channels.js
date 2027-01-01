@@ -10,6 +10,7 @@
       this.effects = new Set();
       this.unlocked = false;
       this.suspended = false;
+      this.gain = 1;
       this.unsubscribe = settings.subscribe(() => this.applyVolumes());
     }
 
@@ -26,7 +27,7 @@
         audio.addEventListener("error", voice.error);
         if (!loop) audio.addEventListener("ended", voice.cleanup);
         audio.loop = loop;
-        audio.volume = this.settings.volume(category);
+        audio.volume = this.settings.volume(category) * this.gain;
         audio.src = src;
         return voice;
       } catch (error) {
@@ -67,9 +68,10 @@
 
     applyVolumes() {
       for (const voice of [this.ambient, ...this.effects]) {
-        if (voice) voice.audio.volume = this.settings.volume(voice.category);
+        if (voice) voice.audio.volume = this.settings.volume(voice.category) * this.gain;
       }
     }
+    setGain(gain) { this.gain = gain; this.applyVolumes(); }
     unlock() {
       if (this.unlocked || this.suspended) return;
       this.unlocked = true;

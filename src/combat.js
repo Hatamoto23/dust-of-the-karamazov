@@ -56,7 +56,7 @@
       this.bounds = bounds;
       this.navigation = new window.DustNavigation.Navigation(bounds, walkObstacles);
       this.ammoDrops = new window.DustPickups.AmmoDrops(this.navigation);
-      this.lastUpdate = scene.time.now;
+      this.lastUpdate = scene.sessionTime ?? scene.time.now;
       this.ammo = BALANCE.capacity;
       this.reserve = BALANCE.reserve;
       this.reloadEnd = 0;
@@ -70,6 +70,7 @@
       this.aim = null;
       this.impactRandom = impactRandom;
       this.onNoise = null;
+      this.onMissionDefeat = null;
       this.impactUntil = 0;
       this.impactElement = document.getElementById("impact-notice");
       this.clearImpactNotice();
@@ -83,7 +84,10 @@
       this.enemyPaint = scene.add.graphics().setDepth(9998);
       this.reloadKey = scene.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
       const canvas = scene.game.canvas;
-      this.enter = () => { this.inField = true; canvas.classList.add("aiming"); };
+      this.enter = () => {
+        if (scene.canPlay && !scene.canPlay()) return;
+        this.inField = true; canvas.classList.add("aiming");
+      };
       this.leave = () => { this.inField = false; this.aim = null; canvas.classList.remove("aiming"); };
       this.move = (pointer) => {
         if (pointer.x >= 0 && pointer.y >= 0 && pointer.x < scene.scale.width && pointer.y < scene.scale.height) {
@@ -91,10 +95,10 @@
         }
       };
       this.down = (pointer) => {
-        if (pointer.button !== 0 || this.ended) return;
+        if (pointer.button !== 0 || this.ended || (scene.canPlay && !scene.canPlay())) return;
         this.enter();
         canvas.focus({ preventScroll: true });
-        this.fire(pointer, scene.time.now);
+        this.fire(pointer, scene.sessionTime ?? scene.time.now);
       };
       canvas.addEventListener("pointerenter", this.enter);
       canvas.addEventListener("pointerleave", this.leave);
@@ -112,7 +116,7 @@
         for (const outlaw of this.outlaws) outlaw.statuses.clear();
         this.outlaws.length = 0;
       });
-      this.refreshHud(scene.time.now);
+      this.refreshHud(scene.sessionTime ?? scene.time.now);
     }
 
     get gameOver() { return this.encounter.phase === "lost"; }
@@ -122,26 +126,116 @@
       const point = window.DustEncounter.chooseSpawn(this.bounds, this.walkObstacles, this.outlaws,
         this.player, id === 1);
       if (!point) return false;
-      const sprite = this.scene.physics.add.sprite(point.x, point.y, "outlaw-left-0");
+      this.createOutlaw(id, point.x, point.y, this.scene.sessionTime ?? this.scene.time.now);
+      return true;
+    }
+
+    createOutlaw(id, x, y, now) {
+      const sprite = this.scene.physics.add.sprite(x, y, "outlaw-left-0");
       sprite.body.setSize(12, 10);
       sprite.body.setOffset(6, 17);
       sprite.setCollideWorldBounds(true);
-      this.scene.physics.add.collider(sprite, this.solids);
-      this.scene.physics.add.collider(this.player, sprite);
+      const colliders = [this.scene.physics.add.collider(sprite, this.solids),
+        this.scene.physics.add.collider(this.player, sprite)];
       for (const other of this.outlaws) {
-        if (other.health > 0) this.scene.physics.add.collider(sprite, other.sprite);
+        if (other.health > 0) colliders.push(this.scene.physics.add.collider(sprite, other.sprite));
       }
       const label = this.scene.add.text(0, 0, "OUTLAW", {
         fontFamily: "Arial, sans-serif", fontSize: "9px", fontStyle: "bold",
         color: "#ffe6b4", stroke: "#382419", strokeThickness: 3
       }).setOrigin(0.5, 1).setDepth(9999);
-      this.outlaws.push({
+      const outlaw = {
         id, sprite, label, target: this.player, health: BALANCE.outlawHealth, warning: null,
-        nextAttack: this.scene.time.now + BALANCE.attackIntervalMs,
-        direction: id % 4, hitUntil: 0,
+        nextAttack: now + BALANCE.attackIntervalMs,
+        direction: typeof id === "number" ? id % 4 : 0, hitUntil: 0, colliders,
         statuses: new window.DustImpacts.StatusEffects()
-      });
+      };
+      this.outlaws.push(outlaw);
+      return outlaw;
+    }
+
+    // Choose all positions before creating anything, so a blocked site cannot
+    // leave a partial mission encounter behind.
+    spawnMission(ids, center, occupied = []) {
+      if (this.ended || !ids.length || ids.some((id) => this.outlaws.some((o) => o.id === id))) return false;
+      const actors = [this.player, ...occupied, ...this.outlaws.map((o) => o.sprite)];
+      const points = [];
+      for (const radius of [130, 165, 190]) {
+        for (let i = 0; i < 16 && points.length < ids.length; i++) {
+          const angle = i * Math.PI / 8 + radius / 100;
+          const p = { x: Math.round(center.x + Math.cos(angle) * radius),
+            y: Math.round(center.y + Math.sin(angle) * radius) };
+          if (!this.navigation.isFree(p.x, p.y + 7, 18) ||
+            [...actors, ...points].some((a) => Math.hypot(a.x - p.x, a.y - p.y) < 48) ||
+            !this.navigation.route(this.player, p).length) continue;
+          points.push(p);
+        }
+      }
+      if (points.length !== ids.length) return false;
+      const now = this.scene.sessionTime ?? this.scene.time.now;
+      ids.forEach((id, i) => this.createOutlaw(id, points[i].x, points[i].y, now));
       return true;
+    }
+
+    removeMission(ids) {
+      const removed = this.outlaws.filter((o) => ids.includes(o.id));
+      for (const o of removed) {
+        for (const collider of o.colliders) if (collider && collider.destroy) collider.destroy();
+        o.sprite.destroy(); o.label.destroy();
+      }
+      this.outlaws = this.outlaws.filter((o) => !ids.includes(o.id));
+    }
+
+    disableOutlaw(outlaw) {
+      outlaw.statuses.clear();
+      outlaw.warning = null;
+      outlaw.sprite.setVelocity(0, 0);
+      outlaw.sprite.setAngle(90).setAlpha(.72);
+      outlaw.sprite.body.enable = false;
+      outlaw.label.setVisible(false);
+    }
+
+    snapshot(now) {
+      const remaining = (time) => Math.max(0, time - now);
+      const e = this.encounter;
+      const snapshotOutlaw = (o) => ({
+        id: o.id, x: o.sprite.x, y: o.sprite.y, health: o.health, direction: o.direction,
+        nextAttackRemaining: remaining(o.nextAttack),
+        warning: o.warning ? { x: o.warning.x, y: o.warning.y, remaining: remaining(o.warning.end) } : null,
+        statuses: [...o.statuses.active].filter(([, v]) => v.end > now).map(([type, v]) =>
+          ({ type, remaining: remaining(v.end), speed: v.speed, delay: v.delay }))
+      });
+      return {
+        health: this.health, ammo: this.ammo, reserve: this.reserve, reloadRemaining: this.reloadEnd ? remaining(this.reloadEnd) : 0,
+        encounter: { activated: e.activated, spawned: e.spawned, defeated: [...e.defeated],
+          spawnRemaining: Number.isFinite(e.nextSpawn) ? remaining(e.nextSpawn) : null },
+        outlaws: this.outlaws.filter((o) => typeof o.id === "number").map(snapshotOutlaw),
+        missionOutlaws: this.outlaws.filter((o) => typeof o.id === "string").map(snapshotOutlaw),
+        pickups: { remaining: Math.max(0, this.ammoDrops.remaining), nextId: this.ammoDrops.nextId,
+          items: this.ammoDrops.items.map((p) => ({ id: p.id, x: p.x, y: p.y })) }
+      };
+    }
+
+    // Called on a freshly initialized scene after the entire save has been validated.
+    restore(data, now) {
+      this.health = data.health; this.ammo = data.ammo; this.reserve = data.reserve;
+      this.reloadEnd = data.reloadRemaining ? now + data.reloadRemaining : 0;
+      const e = this.encounter, saved = data.encounter;
+      e.activated = saved.activated; e.spawned = saved.spawned; e.defeated = new Set(saved.defeated);
+      e.nextSpawn = saved.spawnRemaining === null ? Infinity : now + saved.spawnRemaining;
+      for (const item of [...data.outlaws, ...(data.missionOutlaws || [])]) {
+        const o = this.createOutlaw(item.id, item.x, item.y, now);
+        o.health = item.health; o.direction = item.direction; o.nextAttack = now + item.nextAttackRemaining;
+        if (!o.health) { this.disableOutlaw(o); continue; }
+        o.warning = item.warning ? { x: item.warning.x, y: item.warning.y, end: now + item.warning.remaining } : null;
+        for (const v of item.statuses) {
+          o.statuses.active.set(v.type, { end: now + v.remaining, speed: v.speed, delay: v.delay });
+        }
+      }
+      this.ammoDrops.remaining = data.pickups.remaining; this.ammoDrops.nextId = data.pickups.nextId;
+      this.ammoDrops.items = data.pickups.items.map((p) => ({ id: p.id, x: p.x, y: p.y }));
+      this.lastUpdate = now;
+      this.refreshHud(now);
     }
 
     finish() {
@@ -214,14 +308,10 @@
         target.sprite.setTint(0xff7963);
         return false;
       }
-      target.statuses.clear();
-      target.warning = null;
-      target.sprite.setVelocity(0, 0);
-      target.sprite.setAngle(90).setAlpha(.72);
-      target.sprite.body.enable = false;
-      target.label.setVisible(false);
+      this.disableOutlaw(target);
       this.effect("fall", { x: target.sprite.x, y: target.sprite.y }, now, 650);
-      this.encounter.recordDefeat(target.id);
+      if (typeof target.id === "number") this.encounter.recordDefeat(target.id);
+      else if (this.onMissionDefeat) this.onMissionDefeat(target.id);
       return true;
     }
 
@@ -416,15 +506,17 @@
       }
     }
 
-    update(now, delta) {
+    update(now, delta, allowTerritory = true) {
       const elapsed = Number.isFinite(delta) ? delta : Math.max(0, now - this.lastUpdate);
       this.lastUpdate = now;
       this.updateImpactNotice(now);
       if (!this.ended) {
-        if (!this.encounter.activated && window.DustEncounter.isInTriggerZone(this.player) && this.encounter.activate(now)) {
-          this.notify("Outlaws approaching!", now, 2400);
+        if (allowTerritory) {
+          if (!this.encounter.activated && window.DustEncounter.isInTriggerZone(this.player) && this.encounter.activate(now)) {
+            this.notify("Outlaws approaching!", now, 2400);
+          }
+          this.encounter.tick(now, (id) => this.spawn(id));
         }
-        this.encounter.tick(now, (id) => this.spawn(id));
         if (!this.scene.physics.world.isPaused) {
           this.ammoDrops.update(elapsed, this.player);
           const collected = this.ammoDrops.collect(this.player, BALANCE.reserveCapacity - this.reserve);

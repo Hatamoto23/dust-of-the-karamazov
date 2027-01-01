@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>World logic checks</title></head>
+<body>
+  <h1>World logic checks</h1>
+  <p>These checks simulate navigation and civilians without Phaser physics.</p>
+  <pre id="results" role="status">Running…</pre>
+  <div id="civilian-prompt" hidden></div>
+  <section id="civilian-dialogue" hidden>
+    <strong id="civilian-name"></strong><p id="civilian-line"></p><button id="civilian-close">Close</button>
+  </section>
+  <script>
+    window.Phaser = {
+      Textures: { FilterMode: { NEAREST: 1 } },
+      Input: { Keyboard: { KeyCodes: { E: 69, ESC: 27 }, JustDown(key) {
+        const pressed = key.pressed; key.pressed = false; return pressed;
+      } } }
+    };
+  </script>
+  <script src="../src/world.js"></script>
+  <script src="../src/world-art.js"></script>
+  <script src="../src/navigation.js"></script>
+  <script src="../src/encounter.js"></script>
+  <script src="../src/civilians.js"></script>
+  <script src="world-tests.js"></script>
+</body>
+</html>

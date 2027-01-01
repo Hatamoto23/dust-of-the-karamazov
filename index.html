@@ -6,8 +6,20 @@
   <title>Dust of the Karamazovs — Field Test</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+  <script defer src="src/world.js"></script>
+  <script defer src="src/world-art.js"></script>
+  <script defer src="src/civilians.js"></script>
   <script defer src="src/encounter.js"></script>
   <script defer src="src/impacts.js"></script>
+  <script defer src="src/navigation.js"></script>
+  <script defer src="src/pickups.js"></script>
+  <script defer src="src/pickup-visuals.js"></script>
+  <script defer src="src/audio/manifest.js"></script>
+  <script defer src="src/audio/settings.js"></script>
+  <script defer src="src/audio/music.js"></script>
+  <script defer src="src/audio/channels.js"></script>
+  <script defer src="src/audio/audio.js"></script>
+  <script defer src="src/audio/ui.js"></script>
   <script defer src="src/combat.js"></script>
   <script defer src="src/entities/player/cowboy-atlas.js"></script>
   <script defer src="src/entities/player/cowboy.js"></script>
@@ -27,7 +39,7 @@
         <p class="eyebrow">Frontier field test</p>
         <h1>Dust of the Karamazovs</h1>
       </div>
-      <div class="build-tag"><span class="tag-dot"></span> Milestone 03</div>
+      <div class="build-tag"><span class="tag-dot"></span> Field test</div>
     </header>
 
     <section class="frame" aria-label="Playable field test">
@@ -49,20 +61,18 @@
         <div id="startup" class="startup" role="status">Loading the field test…</div>
         <div id="damage-flash" class="damage-flash" aria-hidden="true"></div>
         <div id="impact-notice" class="impact-notice" role="status" aria-live="polite" hidden></div>
+        <div id="civilian-prompt" class="civilian-prompt" hidden></div>
+        <section id="civilian-dialogue" class="civilian-dialogue" aria-label="Conversation" hidden>
+          <strong id="civilian-name"></strong>
+          <p id="civilian-line"></p>
+          <button id="civilian-close" type="button">Close</button>
+        </section>
         <div id="game-over" class="game-over" role="dialog" aria-modal="true" aria-labelledby="game-over-title" hidden>
           <div class="game-over-card">
             <p class="eyebrow">Encounter ended</p>
             <h2 id="game-over-title">Game over</h2>
             <p>Restart to try the encounter again.</p>
             <button id="retry" type="button">Restart encounter</button>
-          </div>
-        </div>
-        <div id="victory" class="game-over victory" role="dialog" aria-modal="true" aria-labelledby="victory-title" hidden>
-          <div class="game-over-card">
-            <p class="eyebrow">Encounter complete</p>
-            <h2 id="victory-title">VICTORY</h2>
-            <p>The dust settles. You survived the gunfight.</p>
-            <button id="play-again" type="button">Play Again</button>
           </div>
         </div>
       </div>
@@ -73,8 +83,8 @@
           <span id="health-value">100 / 100</span>
         </div>
         <div class="ammo-readout"><span class="combat-label">Revolver</span><strong id="ammo">6 / 24</strong></div>
-        <div class="ammo-readout"><span class="combat-label">Outlaws</span><strong id="outlaw-count">0 / 5 defeated</strong></div>
-        <div id="combat-message" class="combat-message" role="status" aria-live="polite">Ready</div>
+        <div class="ammo-readout"><span class="combat-label">Outlaws</span><strong id="outlaw-count">0 / 10 defeated · 0 spawned</strong></div>
+        <div id="combat-message" class="combat-message" role="status" aria-live="polite">Enter the marked territory</div>
       </div>
       <div class="field-bar">
         <div class="field-status"><span class="status-dot"></span><span id="status">On foot</span></div>
@@ -89,11 +99,22 @@
       </div>
       <div class="control-tip"><kbd>Mouse</kbd><span>Aim / click to fire</span></div>
       <div class="control-tip"><kbd>R</kbd><span>Reload</span></div>
+      <div class="control-tip"><kbd>E</kbd><span>Talk</span></div>
       <button id="restart" type="button" disabled>
         <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 1 6.2M4 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         Restart
       </button>
     </footer>
+    <details class="audio-settings">
+      <summary>Audio settings</summary>
+      <div class="audio-settings-grid">
+        <label>Master <input type="range" min="0" max="100" step="1" data-audio-setting="master"><output data-audio-value="master"></output></label>
+        <label>Music <input type="range" min="0" max="100" step="1" data-audio-setting="music"><output data-audio-value="music"></output></label>
+        <label>Sound effects <input type="range" min="0" max="100" step="1" data-audio-setting="sfx"><output data-audio-value="sfx"></output></label>
+        <label>Ambience <input type="range" min="0" max="100" step="1" data-audio-setting="ambient"><output data-audio-value="ambient"></output></label>
+        <label class="audio-mute"><input type="checkbox" data-audio-setting="musicMuted"> Mute music</label>
+      </div>
+    </details>
   </main>
 </body>
 </html>

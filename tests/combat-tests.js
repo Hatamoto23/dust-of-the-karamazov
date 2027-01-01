@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const ids = ["health-meter", "health-fill", "health-value", "ammo", "combat-message",
-    "game-over", "retry", "damage-flash", "victory", "play-again", "outlaw-count"];
+    "game-over", "retry", "damage-flash", "victory", "play-again", "outlaw-count", "impact-notice"];
   const fixture = document.createElement("div");
   fixture.hidden = true;
   for (const id of ids) {
@@ -32,7 +32,7 @@
       setTint() { return this; }, clearTint() { return this; }
     };
   }
-  function setup(obstacles = []) {
+  function setup(obstacles = [], impactRandom = () => 0) {
     const handlers = {};
     const canvas = document.createElement("canvas");
     const key = { pressed: false };
@@ -51,7 +51,7 @@
       events: { once(name, fn) { handlers.shutdown = fn; } }
     };
     const player = sprite(610, 420, "player");
-    const combat = new window.DustCombat.Combat(scene, player, obstacles, {});
+    const combat = new window.DustCombat.Combat(scene, player, obstacles, {}, undefined, impactRandom);
     combat.update(0);
     function tick(now) { scene.time.now = now; combat.update(now); }
     function click(x, y) { handlers.pointerdown({ button: 0, x, y }); }
@@ -190,6 +190,113 @@
     assert(p && (p.x !== 700 || p.y !== 430), "player clearance");
     const q = chooseSpawn({ width: 1280, height: 800 }, [{ x: 0, y: 0, width: 1280, height: 800 }], [], { x: 0, y: 0 }, false);
     assert(q === null, "blocked map");
+  });
+  test("Impact weights normalize and reject invalid configuration", function () {
+    const { IMPACT_CONFIG, buildDistribution, selectImpact } = window.DustImpacts;
+    const entries = buildDistribution(IMPACT_CONFIG);
+    assert(Math.abs(entries.reduce((sum, e) => sum + e.probability, 0) - 1) < 1e-10, "total");
+    const counts = {};
+    for (let i = 0; i < 10000; i++) {
+      const id = selectImpact(() => (i + .5) / 10000, entries).id;
+      counts[id] = (counts[id] || 0) + 1;
+    }
+    for (const entry of entries) {
+      assert(Math.abs(counts[entry.item.id] / 10000 - entry.probability) < .0002, entry.item.id);
+    }
+    for (const bad of [[{ ...IMPACT_CONFIG[0], weight: -1 }], [{ ...IMPACT_CONFIG[0], weight: 0 }],
+      [{ ...IMPACT_CONFIG[0], durationMs: -1 }], [{ ...IMPACT_CONFIG[0], speedMultiplier: 0 }]]) {
+      let rejected = false;
+      try { buildDistribution(bad); } catch (_) { rejected = true; }
+      assert(rejected, "invalid config");
+    }
+  });
+  test("Misses do not roll; each confirmed hit rolls once", function () {
+    let rolls = 0;
+    const t = setup([], () => { rolls++; return 0; });
+    t.click(500, 420);
+    assert(rolls === 0 && document.getElementById("impact-notice").hidden, "miss");
+    for (let i = 0; i < 3; i++) t.click(700, 430);
+    const outlaw = t.combat.outlaws[0];
+    t.combat.resolveConfirmedHit(outlaw, { x: 700, y: 430 }, 100);
+    assert(rolls === 3 && t.combat.encounter.defeated.size === 1, "one roll and defeat per hit");
+    t.handlers.shutdown();
+    assert(document.getElementById("impact-notice").hidden, "notice cleared");
+  });
+  test("Every impact applies its configured damage and status", function () {
+    let lower = 0;
+    for (const entry of window.DustImpacts.distribution) {
+      const midpoint = (lower + entry.upper) / 2;
+      const t = setup([], () => midpoint);
+      t.click(700, 430);
+      const outlaw = t.combat.outlaws[0], impact = entry.item;
+      assert(outlaw.health === 100 - Math.round(34 * impact.damageMultiplier), impact.id + " damage");
+      assert(outlaw.statuses.active.has(impact.effect) === (impact.effect !== "none"), impact.id + " status");
+      assert(document.getElementById("impact-notice").textContent === impact.message, impact.id + " message");
+      t.tick(1750);
+      assert(document.getElementById("impact-notice").hidden, "notice expiry");
+      t.handlers.shutdown();
+      lower = entry.upper;
+    }
+  });
+  test("Timed effects refresh without stacking and expire", function () {
+    const { StatusEffects, IMPACT_CONFIG } = window.DustImpacts;
+    const slow = IMPACT_CONFIG.find((item) => item.id === "slow");
+    const statuses = new StatusEffects();
+    statuses.apply(slow, 0);
+    statuses.apply(slow, 1500);
+    assert(statuses.modifiers(3499).speed === .6, "refresh without stacking");
+    assert(statuses.modifiers(3500).speed === 1, "expiry");
+    const t = setup([], () => .84); // Stagger range in the default distribution.
+    t.click(700, 430);
+    t.tick(449);
+    assert(t.combat.outlaws[0].sprite.velocity.every((v) => v === 0), "stagger active");
+    t.tick(450);
+    assert(t.combat.outlaws[0].sprite.velocity.some((v) => v !== 0), "stagger expired");
+    t.handlers.shutdown();
+  });
+  test("Critical defeat uses normal bookkeeping and clears effects", function () {
+    const t = setup([], () => .66);
+    t.click(700, 430); t.click(700, 430);
+    const outlaw = t.combat.outlaws[0];
+    assert(outlaw.health === 0 && outlaw.statuses.active.size === 0, "critical death");
+    assert(t.combat.encounter.defeated.size === 1 && !outlaw.sprite.body.enable, "bookkeeping");
+    t.handlers.shutdown();
+  });
+  test("Slow and aim disruption affect only the target and expire", function () {
+    const slow = setup([], () => .90);
+    slow.click(700, 430);
+    slow.tick(100);
+    const target = slow.combat.outlaws[0];
+    assert(Math.abs(Math.hypot(...target.sprite.velocity) - 26 * .6) < 1e-8, "slowed speed");
+    slow.tick(2000);
+    assert(Math.abs(Math.hypot(...target.sprite.velocity) - 26) < 1e-8, "speed restored");
+    slow.handlers.shutdown();
+    assert(target.statuses.active.size === 0, "shutdown clears effects");
+
+    const disrupted = setup([], () => .98);
+    disrupted.click(700, 430);
+    const enemy = disrupted.combat.outlaws[0];
+    disrupted.tick(1700);
+    assert(enemy.warning.end === 2340, "increased aiming delay");
+    disrupted.tick(2340);
+    disrupted.tick(4040);
+    assert(enemy.warning.end === 4440, "normal aiming delay restored");
+    disrupted.handlers.shutdown();
+  });
+  test("Heavy hit interrupts an action and defeat clears status", function () {
+    const t = setup([], () => .74);
+    t.tick(1700);
+    const enemy = t.combat.outlaws[0];
+    assert(!!enemy.warning, "action started");
+    t.click(enemy.sprite.x, enemy.sprite.y);
+    assert(!enemy.warning && enemy.statuses.active.has("stagger"), "interrupted");
+    t.tick(2249);
+    assert(enemy.sprite.velocity.every((v) => v === 0), "heavy stagger active");
+    t.click(enemy.sprite.x, enemy.sprite.y);
+    t.click(enemy.sprite.x, enemy.sprite.y);
+    assert(enemy.health === 0 && enemy.statuses.active.size === 0 &&
+      t.combat.encounter.defeated.size === 1, "defeat clears status once");
+    t.handlers.shutdown();
   });
   document.getElementById("results").textContent = results.join("\n");
   fixture.remove();

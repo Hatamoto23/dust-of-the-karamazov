@@ -44,7 +44,7 @@
   }
 
   class Combat {
-    constructor(scene, player, obstacles, solids, bounds = { width: 1280, height: 800 }) {
+    constructor(scene, player, obstacles, solids, bounds = { width: 1280, height: 800 }, impactRandom = Math.random) {
       this.scene = scene;
       this.player = player;
       this.obstacles = obstacles;
@@ -59,13 +59,16 @@
       this.clockStarted = false;
       this.inField = false;
       this.effects = [];
-      this.labels = [];
       this.notice = "";
       this.noticeUntil = 0;
       this.damageUntil = 0;
       this.lastFlash = "0";
       this.lastHud = "";
       this.aim = null;
+      this.impactRandom = impactRandom;
+      this.impactUntil = 0;
+      this.impactElement = document.getElementById("impact-notice");
+      this.clearImpactNotice();
 
       this.hud = {};
       for (const id of ["health-meter", "health-fill", "health-value", "ammo", "combat-message",
@@ -102,7 +105,8 @@
         scene.input.off("pointermove", this.move);
         scene.input.off("pointerdown", this.down);
         this.effects.length = 0;
-        this.labels.length = 0;
+        this.clearImpactNotice();
+        for (const outlaw of this.outlaws) outlaw.statuses.clear();
         this.outlaws.length = 0;
       });
       this.refreshHud(scene.time.now);
@@ -131,7 +135,8 @@
       this.outlaws.push({
         id, sprite, label, health: BALANCE.outlawHealth, warning: null,
         nextAttack: this.scene.time.now + BALANCE.attackIntervalMs,
-        homeX: point.x, homeY: point.y, direction: id % 4, turnAt: 0, hitUntil: 0
+        homeX: point.x, homeY: point.y, direction: id % 4, turnAt: 0, hitUntil: 0,
+        statuses: new window.DustImpacts.StatusEffects()
       });
       return true;
     }
@@ -139,6 +144,7 @@
     finish(phase) {
       for (const outlaw of this.outlaws) {
         outlaw.warning = null;
+        outlaw.statuses.clear();
         outlaw.sprite.setVelocity(0, 0);
       }
       this.player.setVelocity(0, 0);
@@ -159,6 +165,68 @@
       this.noticeUntil = now + duration;
     }
 
+    showImpact(message, emphasis, now) {
+      this.impactElement.className = "impact-notice" + (emphasis === "critical" ? " critical" : "");
+      this.impactElement.textContent = message;
+      this.impactElement.style.opacity = "1";
+      this.impactElement.hidden = false;
+      this.impactUntil = now + 1750;
+    }
+
+    clearImpactNotice() {
+      this.impactUntil = 0;
+      this.impactElement.hidden = true;
+      this.impactElement.textContent = "";
+      this.impactElement.style.opacity = "0";
+    }
+
+    updateImpactNotice(now) {
+      if (!this.impactUntil) return;
+      if (now >= this.impactUntil) { this.clearImpactNotice(); return; }
+      this.impactElement.style.opacity = String(Math.min(1, (this.impactUntil - now) / 350));
+    }
+
+    // Called only for the single living target selected by the existing hit trace.
+    resolveConfirmedHit(target, point, now) {
+      if (this.ended || !target || target.health <= 0) return;
+      const impact = window.DustImpacts.selectImpact(this.impactRandom);
+      const damage = Math.max(0, Math.min(target.health, Math.round(BALANCE.shotDamage * impact.damageMultiplier)));
+      const killed = this.applyOutlawDamage(target, damage, now);
+      if (!killed && impact.effect !== "none") {
+        target.statuses.apply(impact, now);
+        if (impact.effect === "stagger") {
+          target.warning = null;
+          target.sprite.setVelocity(0, 0);
+          target.nextAttack = Math.max(target.nextAttack, now + impact.durationMs);
+        }
+      }
+      this.effect("hit", { x: point.x, y: point.y }, now, 260);
+      const message = killed && impact.effect !== "none" && impact.damageMultiplier === 1
+        ? "HIT · DEFEATED" : impact.message + (killed ? " · DEFEATED" : "");
+      this.showImpact(message, impact.emphasis, now);
+    }
+
+    // All player-caused damage and defeat bookkeeping pass through this method.
+    applyOutlawDamage(target, amount, now) {
+      if (this.ended || !target || target.health <= 0 || !Number.isFinite(amount) || amount < 0) return false;
+      target.health = Math.max(0, target.health - Math.min(target.health, amount));
+      if (target.health > 0) {
+        target.hitUntil = now + 180;
+        target.sprite.setTint(0xff7963);
+        return false;
+      }
+      target.statuses.clear();
+      target.warning = null;
+      target.sprite.setVelocity(0, 0);
+      target.sprite.setAngle(90).setAlpha(.72);
+      target.sprite.body.enable = false;
+      target.label.setVisible(false);
+      this.effect("fall", { x: target.sprite.x, y: target.sprite.y }, now, 650);
+      const won = this.encounter.recordDefeat(target.id);
+      if (won) this.finish("won");
+      return true;
+    }
+
     // Find the first target or solid along the shot. Each shot resolves once.
     trace(x, y, dx, dy, range, target) {
       let distance = range, hit = false;
@@ -175,15 +243,6 @@
     effect(kind, data, now, duration) {
       if (this.effects.length >= 32) this.effects.shift();
       this.effects.push({ kind, ...data, start: now, end: now + duration });
-    }
-
-    floatingText(message, x, y, now) {
-      if (this.labels.length >= 8) this.labels.shift().object.destroy();
-      const object = this.scene.add.text(x, y, message, {
-        fontFamily: "Arial, sans-serif", fontSize: "12px", fontStyle: "bold",
-        color: "#ffe5a0", stroke: "#503020", strokeThickness: 3
-      }).setOrigin(0.5).setDepth(9999);
-      this.labels.push({ object, y, start: now, end: now + 650 });
     }
 
     fire(pointer, now) {
@@ -207,24 +266,7 @@
       }
       this.effect("shot", { x: this.player.x, y: this.player.y, ex: end.x, ey: end.y, enemy: false }, now, 120);
       if (target) {
-        target.health = Math.max(0, target.health - BALANCE.shotDamage);
-        this.effect("hit", { x: end.x, y: end.y }, now, 260);
-        this.floatingText("−" + BALANCE.shotDamage, target.sprite.x, target.sprite.y - 26, now);
-        if (target.health === 0) {
-          target.warning = null;
-          target.sprite.setVelocity(0, 0);
-          target.sprite.setAngle(90).setAlpha(.72);
-          target.sprite.body.enable = false;
-          target.label.setVisible(false);
-          this.effect("fall", { x: target.sprite.x, y: target.sprite.y }, now, 650);
-          const won = this.encounter.recordDefeat(target.id);
-          this.notify("Outlaw defeated", now);
-          if (won) this.finish("won");
-        } else {
-          target.hitUntil = now + 180;
-          target.sprite.setTint(0xff7963);
-          this.notify("Hit", now, 450);
-        }
+        this.resolveConfirmedHit(target, end, now);
       } else if (this.ammo === 0) {
         this.notify(this.reserve ? "Cylinder empty — press R" : "Out of ammunition", now);
       }
@@ -251,7 +293,7 @@
 
     // Local wandering uses short steps and the same solid footprints as physics.
     // It does not choose tactical positions.
-    wander(outlaw, now) {
+    wander(outlaw, now, speedMultiplier = 1) {
       const sprite = outlaw.sprite;
       const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
       const clear = function (x, y) {
@@ -271,7 +313,7 @@
         outlaw.turnAt = now + 900 + outlaw.id * 100;
       }
       if (clear(sprite.x + direction[0] * 16, sprite.y + direction[1] * 16)) {
-        sprite.setVelocity(direction[0] * BALANCE.patrolSpeed, direction[1] * BALANCE.patrolSpeed);
+        sprite.setVelocity(direction[0] * BALANCE.patrolSpeed * speedMultiplier, direction[1] * BALANCE.patrolSpeed * speedMultiplier);
       } else {
         sprite.setVelocity(0, 0);
       }
@@ -284,14 +326,20 @@
         enemy.clearTint();
         outlaw.hitUntil = 0;
       }
-      this.wander(outlaw, now);
+      const modifiers = outlaw.statuses.modifiers(now);
+      if (modifiers.staggered) {
+        outlaw.warning = null;
+        enemy.setVelocity(0, 0);
+        return;
+      }
+      this.wander(outlaw, now, modifiers.speed);
       const dx = this.player.x - enemy.x, dy = this.player.y - enemy.y;
       const distance = Math.hypot(dx, dy);
       const inRange = distance <= BALANCE.attackRange;
       if (outlaw.warning && !inRange) outlaw.warning = null;
       if (inRange) {
         if (!outlaw.warning && now >= outlaw.nextAttack) {
-          outlaw.warning = { x: this.player.x, y: this.player.y, end: now + BALANCE.warningMs };
+          outlaw.warning = { x: this.player.x, y: this.player.y, end: now + BALANCE.warningMs * modifiers.delay };
         }
         if (outlaw.warning && now >= outlaw.warning.end) {
           const ax = outlaw.warning.x - enemy.x, ay = outlaw.warning.y - enemy.y;
@@ -357,11 +405,6 @@
         }
         return true;
       });
-      this.labels = this.labels.filter((label) => {
-        if (now >= label.end) { label.object.destroy(); return false; }
-        label.object.setY(label.y - (now - label.start) * .025);
-        return true;
-      });
       if (this.inField && !this.ended && this.aim) {
         const { x, y } = this.aim;
         const z = this.scene.cameras.main.zoom;
@@ -385,6 +428,7 @@
     }
 
     update(now) {
+      this.updateImpactNotice(now);
       if (!this.clockStarted) {
         this.clockStarted = true;
         // Anchor intervals to the first update, even after a slow page load.

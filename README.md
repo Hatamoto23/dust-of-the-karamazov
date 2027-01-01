@@ -17,19 +17,45 @@ One outlaw appears at the start. Another arrives every 10 seconds until five hav
 
 The HUD shows health, loaded rounds and reserve rounds. Reloading takes time and transfers only the rounds available in reserve. Player death ends the encounter immediately.
 
+## Combat impacts
+
+Each confirmed hit selects one abstract gameplay outcome. Misses select none. Edit `IMPACT_CONFIG` in `src/impacts.js` to adjust the relative weights and modifiers. The defaults are
+
+| Outcome | Chance | Damage multiplier | Effect |
+| --- | ---: | ---: | --- |
+| Normal Hit | 65% | 1× | None |
+| Critical Hit | 5% | 1.75× | None |
+| Heavy Hit | 8% | 1.35× | Stagger for 550 ms |
+| Stagger | 8% | 1× | Stagger for 450 ms |
+| Slowed | 8% | 1× | 60% movement speed for 2,000 ms |
+| Accuracy Disrupted | 6% | 1× | 1.6× aiming delay for 2,200 ms |
+
+Weights are normalized at startup. Effects use the scene clock, refresh without multiplying when reapplied, and are cleared on defeat or encounter shutdown. The aiming delay applies to new enemy attack warnings. The latest impact replaces the previous HUD notice. These outcomes are gameplay abstractions.
+
 ## Files
 
 - `index.html` contains the page, HUD and game-over screen.
 - `style.css` styles the field display and controls.
 - `src/game.js` contains the map, artwork, movement and scene integration.
 - `src/combat.js` contains combat rules, per-outlaw state, feedback and the `BALANCE` settings.
+- `src/impacts.js` contains impact weights, validation and timed status effects.
 - `src/encounter.js` tracks arrivals, unique defeats and the end state. Its `RULES` settings control the encounter count and timing.
 - `tests/combat.html` and `tests/combat-tests.js` provide standalone simulated logic checks.
 - `DESIGN.md` records the design and roadmap.
 
+## Player artwork
+
+The player uses the eight idle rotations and eight-frame Running sequences from the supplied Pixel Lab AI export. Running plays at 10 FPS for normal WASD movement. Movement determines the facing direction while moving. When standing, moving the cursor turns the idle pose. Aiming and firing continue to use the cursor.
+
+The atlas aligns the idle and running images to a common bottom-center foot anchor. The visual sprite follows the existing physics body, which retains its original collision dimensions and position. The separate `running/rotations/` export is unused. See `ASSETS_CREDITS.md` for the attribution placeholder.
+
+The original selected PNGs and packed atlas are in `assets/player/cowboy/`. If those source PNGs change, Windows users can optionally run `tools/pack-cowboy.ps1` to regenerate the atlas and its embedded script. Playing the game requires no packing step.
+
 ## Testing
 
 Open `tests/combat.html` to run the deterministic logic checks without a CDN. These use a simulated scene and do not verify Phaser rendering, real input or physics.
+
+Open `tests/cowboy.html` for simulated direction, frame layout, timing and foot-anchor checks.
 
 For a browser playtest, open `index.html` and check the following.
 

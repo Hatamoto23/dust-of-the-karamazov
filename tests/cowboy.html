@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Cowboy visual checks</title></head>
+<body>
+  <h1>Cowboy visual checks</h1>
+  <p>These checks use a simulated sprite and animation manager.</p>
+  <pre id="results" role="status">Running…</pre>
+  <script>
+    window.Phaser = { Textures: { FilterMode: { NEAREST: 1 } } };
+  </script>
+  <script src="../src/entities/player/cowboy.js"></script>
+  <script src="cowboy-tests.js"></script>
+</body>
+</html>

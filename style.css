@@ -129,6 +129,21 @@ h1 {
   pointer-events: none;
   box-shadow: inset 0 0 65px 18px #aa3022;
 }
+.impact-notice {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 2;
+  pointer-events: none;
+  padding: 8px 12px;
+  border: 1px solid #6c5a48;
+  background: #100e0c;
+  color: #fff;
+  font: 700 12px/1.3 "Segoe UI", Arial, sans-serif;
+  letter-spacing: .06em;
+}
+.impact-notice.critical { border-color: #e45b43; box-shadow: inset 3px 0 #e45b43; }
+.impact-notice[hidden] { display: none; }
 .game-over {
   position: absolute;
   inset: 0;

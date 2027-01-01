@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const ids = ["health-meter", "health-fill", "health-value", "ammo", "combat-message",
-    "game-over", "retry", "damage-flash", "victory", "play-again", "outlaw-count", "impact-notice"];
+    "game-over", "retry", "damage-flash", "outlaw-count", "impact-notice"];
   const fixture = document.createElement("div");
   fixture.hidden = true;
   for (const id of ids) {
@@ -32,7 +32,7 @@
       setTint() { return this; }, clearTint() { return this; }
     };
   }
-  function setup(obstacles = [], impactRandom = () => 0) {
+  function setup(obstacles = [], impactRandom = () => 0, startActive = true) {
     const handlers = {};
     const canvas = document.createElement("canvas");
     const key = { pressed: false };
@@ -52,7 +52,21 @@
     };
     const player = sprite(610, 420, "player");
     const combat = new window.DustCombat.Combat(scene, player, obstacles, {}, undefined, impactRandom);
+    if (startActive) {
+      // Enter at -5 seconds so the first scheduled spawn occurs at time zero.
+      const zone = window.DustEncounter.TRIGGER_ZONE;
+      player.x = zone.x + 1; player.y = zone.y + 1;
+      scene.time.now = -window.DustEncounter.RULES.intervalMs;
+      combat.update(scene.time.now);
+      player.x = 610; player.y = 420;
+      scene.time.now = 0;
+    }
     combat.update(0);
+    if (startActive && combat.outlaws[0]) {
+      // Keep these combat fixtures close to the test player.
+      combat.outlaws[0].sprite.x = 700;
+      combat.outlaws[0].sprite.y = 430;
+    }
     function tick(now) { scene.time.now = now; combat.update(now); }
     function click(x, y) { handlers.pointerdown({ button: 0, x, y }); }
     return { combat, scene, player, handlers, key, tick, click };
@@ -137,13 +151,36 @@
     assert(t.combat.health === 100, "evaded");
     t.handlers.shutdown();
   });
-  test("Five timed spawns, distinct defeats and victory", function () {
+  test("Zone activation is physical, delayed and only happens once", function () {
+    const t = setup([], () => 0, false);
+    const zone = window.DustEncounter.TRIGGER_ZONE;
+    t.tick(60000);
+    assert(!t.combat.encounter.activated && t.combat.outlaws.length === 0, "outside stays inactive");
+    t.player.x = zone.x + zone.width; t.player.y = zone.y;
+    t.tick(61000);
+    assert(!t.combat.encounter.activated, "outside edge");
+    t.player.x = zone.x; t.player.y = zone.y;
+    t.tick(62000);
+    assert(t.combat.encounter.activated && t.combat.encounter.nextSpawn === 67000 &&
+      t.combat.notice === "Outlaws approaching!", "entry starts countdown");
+    t.tick(66999);
+    assert(t.combat.outlaws.length === 0 && t.combat.encounter.nextSpawn === 67000, "no duplicate activation");
+    t.player.x = 610; t.player.y = 420;
+    t.tick(66999);
+    t.player.x = zone.x; t.player.y = zone.y;
+    t.tick(66999);
+    assert(t.combat.encounter.nextSpawn === 67000, "re-entry does not reset countdown");
+    t.tick(67000);
+    assert(t.combat.encounter.spawned === 1, "first spawn on schedule");
+    t.handlers.shutdown();
+  });
+  test("Ten timed spawns continue after defeats without victory", function () {
     const t = setup();
     assert(t.combat.encounter.spawned === 1, "initial spawn");
-    t.tick(9999);
+    t.tick(4999);
     assert(t.combat.encounter.spawned === 1, "early spawn");
-    for (let i = 0; i < 5; i++) {
-      const now = i * 10000;
+    for (let i = 0; i < 10; i++) {
+      const now = i * 5000;
       if (i) t.tick(now);
       assert(t.combat.encounter.spawned === i + 1, "spawn count");
       const outlaw = t.combat.outlaws[i];
@@ -158,33 +195,42 @@
       assert(outlaw.health === 0, "defeat");
       t.combat.encounter.recordDefeat(outlaw.id);
       assert(t.combat.encounter.defeated.size === i + 1, "count once");
-      if (i < 4) assert(!t.combat.ended && document.getElementById("victory").hidden, "no early victory");
+      assert(!t.combat.ended, "defeats never end play");
     }
-    assert(t.combat.encounter.phase === "won" && !document.getElementById("victory").hidden, "victory");
-    const health = t.combat.health;
-    t.combat.damage(100, 60000); t.tick(90000);
-    assert(t.combat.health === health && t.combat.encounter.spawned === 5 && t.combat.encounter.phase === "won", "frozen");
+    t.tick(90000);
+    assert(t.combat.encounter.spawned === 10 && t.combat.encounter.phase === "active" &&
+      t.combat.encounter.nextSpawn === Infinity, "cap without ending play");
     t.handlers.shutdown();
   });
-  test("Loss prevents spawning and victory; fresh encounter resets", function () {
+  test("Loss prevents spawning; fresh encounter resets", function () {
     const t = setup();
     t.combat.damage(100, 100);
     t.tick(90000);
     assert(t.combat.encounter.phase === "lost" && t.combat.encounter.spawned === 1, "lost");
-    assert(document.getElementById("victory").hidden && !document.getElementById("game-over").hidden, "exclusive dialogs");
+    assert(!document.getElementById("game-over").hidden, "game-over dialog");
     t.handlers.shutdown();
-    const fresh = setup();
-    assert(fresh.combat.encounter.spawned === 1 && fresh.combat.encounter.defeated.size === 0 &&
+    const fresh = setup([], () => 0, false);
+    assert(fresh.combat.encounter.spawned === 0 && !fresh.combat.encounter.activated && fresh.combat.encounter.defeated.size === 0 &&
       fresh.combat.health === 100 && fresh.combat.ammo === 6 && fresh.combat.reserve === 24, "reset");
     fresh.handlers.shutdown();
+  });
+  test("Loss before activation prevents later entry from starting a spawn", function () {
+    const t = setup([], () => 0, false);
+    t.combat.damage(100, 10);
+    const zone = window.DustEncounter.TRIGGER_ZONE;
+    t.player.x = zone.x; t.player.y = zone.y;
+    t.tick(60000);
+    assert(t.combat.gameOver && !t.combat.encounter.activated && t.combat.outlaws.length === 0, "stopped");
+    t.handlers.shutdown();
   });
   test("Blocked spawn retries and placement avoids overlaps", function () {
     const { Encounter, chooseSpawn } = window.DustEncounter;
     const e = new Encounter(0);
-    e.tick(0, () => false);
-    e.tick(499, () => true);
+    e.activate(0);
+    e.tick(5000, () => false);
+    e.tick(5499, () => true);
     assert(e.spawned === 0, "retry delay");
-    e.tick(500, () => true);
+    e.tick(5500, () => true);
     assert(e.spawned === 1 && e.nextSpawn === 10500, "retry success");
     const p = chooseSpawn({ width: 1280, height: 800 }, [], [], { x: 700, y: 430 }, true);
     assert(p && (p.x !== 700 || p.y !== 430), "player clearance");
@@ -267,9 +313,10 @@
     slow.click(700, 430);
     slow.tick(100);
     const target = slow.combat.outlaws[0];
-    assert(Math.abs(Math.hypot(...target.sprite.velocity) - 26 * .6) < 1e-8, "slowed speed");
+    const speed = window.DustCombat.BALANCE.huntSpeed;
+    assert(Math.abs(Math.hypot(...target.sprite.velocity) - speed * .6) < 1e-8, "slowed speed");
     slow.tick(2000);
-    assert(Math.abs(Math.hypot(...target.sprite.velocity) - 26) < 1e-8, "speed restored");
+    assert(Math.abs(Math.hypot(...target.sprite.velocity) - speed) < 1e-8, "speed restored");
     slow.handlers.shutdown();
     assert(target.statuses.active.size === 0, "shutdown clears effects");
 
@@ -296,6 +343,76 @@
     t.click(enemy.sprite.x, enemy.sprite.y);
     assert(enemy.health === 0 && enemy.statuses.active.size === 0 &&
       t.combat.encounter.defeated.size === 1, "defeat clears status once");
+    t.handlers.shutdown();
+  });
+  test("Navigation routes around solid scenery and updates its target", function () {
+    const wall = { x: 150, y: 55, width: 18, height: 170 };
+    const nav = new window.DustNavigation.Navigation({ width: 320, height: 288 }, [wall]);
+    const target = { x: 240, y: 140 }, actor = { x: 80, y: 140 };
+    nav.setTarget(target);
+    assert(!nav.clearSegment(actor, target), "wall blocks direct route");
+    for (let i = 0; i < 500 && Math.hypot(actor.x - target.x, actor.y - target.y) > 4; i++) {
+      const point = nav.waypoint(actor, target);
+      assert(point && nav.clearSegment(actor, point), "reachable waypoint");
+      const dx = point.x - actor.x, dy = point.y - actor.y, length = Math.hypot(dx, dy);
+      assert(length > 0, "route progresses");
+      const step = Math.min(3, length);
+      actor.x += dx / length * step; actor.y += dy / length * step;
+    }
+    assert(Math.hypot(actor.x - target.x, actor.y - target.y) <= 4, "reached target");
+    nav.setTarget({ x: 80, y: 140 });
+    assert(nav.waypoint(actor, { x: 80, y: 140 }), "new target route");
+  });
+  test("Drops are timed, reachable, bounded and collected only when useful", function () {
+    const wall = { x: 150, y: 55, width: 18, height: 170 };
+    const nav = new window.DustNavigation.Navigation({ width: 320, height: 288 }, [wall]);
+    const drops = new window.DustPickups.AmmoDrops(nav, () => .5);
+    const player = { x: 80, y: 140 };
+    drops.update(9999, player);
+    assert(drops.items.length === 0, "not early");
+    drops.update(1, player);
+    const first = drops.items[0];
+    assert(first && nav.isFree(first.x, first.y, 12) &&
+      Math.hypot(first.x - player.x, first.y - player.y) >= window.DustPickups.RULES.minPlayerDistance, "valid drop");
+    assert(drops.collect(first, 0) === 0 && drops.items.length === 1, "full reserve keeps drop");
+    assert(drops.collect(first, 5) === 5 && drops.collect(first, 20) === 0, "partial and once only");
+    for (let i = 0; i < 9; i++) drops.update(10000, player);
+    assert(drops.items.length === window.DustPickups.RULES.maxOnGround, "bounded drops");
+    assert(drops.collect(drops.items[0], 24) === 12, "full pickup");
+    drops.clear();
+    assert(!drops.items.length && drops.remaining === 10000, "reset");
+  });
+  test("Drops run outside the outlaw zone, pause, and refill reserve once", function () {
+    const t = setup([], () => 0, false);
+    t.scene.physics.world.isPaused = true;
+    t.tick(10000);
+    assert(t.combat.ammoDrops.items.length === 0, "paused");
+    t.scene.physics.world.isPaused = false;
+    t.tick(19999);
+    assert(t.combat.ammoDrops.items.length === 0, "remaining time");
+    t.tick(20000);
+    assert(t.combat.ammoDrops.items.length === 1 && !t.combat.encounter.activated, "independent timer");
+    const drop = t.combat.ammoDrops.items[0];
+    t.player.x = drop.x; t.player.y = drop.y;
+    t.combat.reserve = 20;
+    t.tick(20001);
+    assert(t.combat.reserve === 24 && t.combat.notice === "+4 Ammo" &&
+      t.combat.ammoDrops.items.length === 0, "actual amount");
+    t.tick(20002);
+    assert(t.combat.reserve === 24, "no repeat");
+    t.handlers.shutdown();
+  });
+  test("New outlaws target the player and respect stagger and death", function () {
+    const t = setup();
+    const enemy = t.combat.outlaws[0];
+    t.tick(100);
+    assert(enemy.target === t.player && enemy.sprite.velocity[0] < 0, "pursues player");
+    t.player.x = 700; t.player.y = 300;
+    t.tick(200);
+    assert(enemy.sprite.velocity[1] < 0, "follows changed target");
+    t.combat.applyOutlawDamage(enemy, 100, 200);
+    t.tick(300);
+    assert(enemy.sprite.velocity.every((v) => v === 0) && !enemy.warning, "dead stops");
     t.handlers.shutdown();
   });
   document.getElementById("results").textContent = results.join("\n");

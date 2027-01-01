@@ -2,11 +2,20 @@
 (function () {
   "use strict";
 
-  const RULES = Object.freeze({ total: 5, intervalMs: 10000, retryMs: 500, clearance: 18, actorGap: 32 });
+  const RULES = Object.freeze({ total: 10, intervalMs: 5000, retryMs: 500, clearance: 18, actorGap: 32 });
+  // World coordinates, independent of the candidate spawn points below.
+  const TRIGGER_ZONE = Object.freeze({ x: 850, y: 405, width: 90, height: 90 });
+  const SPAWN_AREA = Object.freeze({ x: 980, y: 260, width: 720, height: 940 });
+
+  function isInTriggerZone(position) {
+    const z = TRIGGER_ZONE;
+    return position.x >= z.x && position.x < z.x + z.width &&
+      position.y >= z.y && position.y < z.y + z.height;
+  }
   const SPAWN_POINTS = [
-    [700,430], [250,260], [570,600], [1030,430], [1120,610], [180,570],
-    [620,160], [970,170], [440,480], [760,550], [1140,240], [240,700],
-    [80,400], [850,710], [360,140], [1200,460], [590,510], [780,180]
+    [1050,480], [1250,530], [1450,680], [1150,660], [1550,850], [1000,520],
+    [1360,370], [1540,440], [1640,610], [1300,790], [1080,880], [1480,1000],
+    [1650,1050], [1220,1050], [1020,1020], [1410,1120], [1120,390], [1600,340]
   ];
 
   function chooseSpawn(bounds, obstacles, actors, player, first) {
@@ -21,6 +30,8 @@
     const points = candidates.filter(function (p) {
       const x = p[0], y = p[1], r = RULES.clearance;
       if (x < r || y < r || x > bounds.width - r || y > bounds.height - r) return false;
+      if (x < SPAWN_AREA.x || x >= SPAWN_AREA.x + SPAWN_AREA.width ||
+        y < SPAWN_AREA.y || y >= SPAWN_AREA.y + SPAWN_AREA.height) return false;
       if (Math.hypot(x - player.x, y - player.y) < RULES.actorGap) return false;
       if (actors.some(function (a) { return Math.hypot(x - a.sprite.x, y - a.sprite.y) < RULES.actorGap; })) return false;
       return !obstacles.some(function (o) {
@@ -38,14 +49,21 @@
   }
 
   class Encounter {
-    constructor(now = 0) {
+    constructor() {
       this.spawned = 0;
       this.defeated = new Set();
       this.phase = "active";
-      this.nextSpawn = now;
+      this.activated = false;
+      this.nextSpawn = Infinity;
+    }
+    activate(now) {
+      if (this.phase !== "active" || this.activated) return false;
+      this.activated = true;
+      this.nextSpawn = now + RULES.intervalMs;
+      return true;
     }
     tick(now, spawn) {
-      if (this.phase !== "active" || this.spawned >= RULES.total || now < this.nextSpawn) return;
+      if (this.phase !== "active" || !this.activated || this.spawned >= RULES.total || now < this.nextSpawn) return;
       if (!spawn(this.spawned + 1)) {
         this.nextSpawn = now + RULES.retryMs;
         return;
@@ -56,12 +74,7 @@
     recordDefeat(id) {
       if (this.phase !== "active" || !Number.isInteger(id) || id < 1 || id > this.spawned || this.defeated.has(id)) return false;
       this.defeated.add(id);
-      if (this.spawned === RULES.total && this.defeated.size === RULES.total) {
-        this.phase = "won";
-        this.nextSpawn = Infinity;
-        return true;
-      }
-      return false;
+      return true;
     }
     lose() {
       if (this.phase !== "active") return false;
@@ -70,5 +83,5 @@
       return true;
     }
   }
-  window.DustEncounter = { Encounter, RULES, chooseSpawn };
+  window.DustEncounter = { Encounter, RULES, TRIGGER_ZONE, SPAWN_AREA, isInTriggerZone, chooseSpawn };
 })();

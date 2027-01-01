@@ -42,7 +42,7 @@
         if (Number(this.sprite.frame.name) !== idleFrame) this.sprite.setFrame(idleFrame);
       }
       this.sprite.setPosition(this.body.x, this.body.y + 12);
-      this.sprite.setDepth(Math.round(this.body.y + 15));
+      this.sprite.setDepth(Math.round(this.body.y + 12));
     }
   }
 

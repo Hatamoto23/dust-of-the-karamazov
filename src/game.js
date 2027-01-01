@@ -236,7 +236,7 @@
     return canvas;
   }
 
-  function cowboyArt(direction, step, outlaw = false) {
+  function outlawArt(direction, step) {
     const canvas = canvasOf(24, 30);
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#735139";
@@ -250,21 +250,21 @@
     const stride = step ? 2 : 0;
     rect(ctx, "#49352a", -6, 7 + stride, 5, 5);
     rect(ctx, "#49352a", 1, 7 - stride, 5, 5);
-    rect(ctx, outlaw ? "#45404a" : "#354b55", -6, 4 + stride, 5, 6);
-    rect(ctx, outlaw ? "#45404a" : "#354b55", 1, 4 - stride, 5, 6);
+    rect(ctx, "#45404a", -6, 4 + stride, 5, 6);
+    rect(ctx, "#45404a", 1, 4 - stride, 5, 6);
     rect(ctx, "#5e3d29", -8, -3, 16, 11);
-    rect(ctx, outlaw ? "#70433b" : "#aa6635", -7, -4, 14, 11);
-    rect(ctx, outlaw ? "#98584a" : "#cb8748", -5, -3, 10, 8);
+    rect(ctx, "#70433b", -7, -4, 14, 11);
+    rect(ctx, "#98584a", -5, -3, 10, 8);
     rect(ctx, "#8b4e2c", -1, 0, 2, 7);
     rect(ctx, "#e0a367", -10, -1, 3, 5);
     rect(ctx, "#e0a367", 7, -1, 3, 5);
-    rect(ctx, outlaw ? "#a43f34" : "#42736c", -6, -6, 12, 4);
-    rect(ctx, outlaw ? "#d46a4b" : "#6c9990", -4, -5, 8, 2);
+    rect(ctx, "#a43f34", -6, -6, 12, 4);
+    rect(ctx, "#d46a4b", -4, -5, 8, 2);
     // Hat brim and crown form the cowboy's top-down silhouette.
     polygon(ctx, "#64452f", [[-10,-9],[-6,-12],[6,-12],[10,-9],[10,-5],[6,-2],[-6,-2],[-10,-5]]);
-    polygon(ctx, outlaw ? "#60504a" : "#d3a469", [[-9,-9],[-5,-11],[5,-11],[9,-8],[8,-5],[4,-3],[-5,-3],[-9,-5]]);
+    polygon(ctx, "#60504a", [[-9,-9],[-5,-11],[5,-11],[9,-8],[8,-5],[4,-3],[-5,-3],[-9,-5]]);
     rect(ctx, "#8a5937", -5, -10, 10, 6);
-    rect(ctx, outlaw ? "#827066" : "#e3b87a", -4, -11, 8, 5);
+    rect(ctx, "#827066", -4, -11, 8, 5);
     rect(ctx, "#bb8650", -3, -9, 6, 1);
     ctx.restore();
     return canvas;
@@ -273,6 +273,12 @@
   class FieldScene extends Phaser.Scene {
     constructor() {
       super("field");
+    }
+
+    preload() {
+      if (!this.textures.exists("player-cowboy")) {
+        this.load.spritesheet("player-cowboy", window.CowboyAtlas, { frameWidth: 68, frameHeight: 68 });
+      }
     }
 
     create() {
@@ -284,10 +290,11 @@
         });
         ["up", "down", "left", "right"].forEach((direction) => {
           [0, 1].forEach((step) => {
-            this.textures.addCanvas("cowboy-" + direction + "-" + step, cowboyArt(direction, step));
-            this.textures.addCanvas("outlaw-" + direction + "-" + step, cowboyArt(direction, step, true));
+            this.textures.addCanvas("outlaw-" + direction + "-" + step, outlawArt(direction, step));
           });
         });
+        // The invisible body retains the original physics and combat coordinates.
+        this.textures.addCanvas("player-body", canvasOf(24, 30));
       }
       this.physics.world.setBounds(0, 0, FIELD.width, FIELD.height);
       this.add.image(0, 0, "field-ground").setOrigin(0).setDepth(-1);
@@ -298,12 +305,14 @@
         sprite.setDepth(item[2] + size[1]);
       });
 
-      this.facing = "down";
-      this.player = this.physics.add.sprite(FIELD.startX, FIELD.startY, "cowboy-down-0");
+      this.facing = "south";
+      this.player = this.physics.add.sprite(FIELD.startX, FIELD.startY, "player-body").setVisible(false);
       this.player.body.setSize(12, 10);
       this.player.body.setOffset(6, 17);
       this.player.setCollideWorldBounds(true);
       this.player.setDepth(FIELD.startY + 15);
+      this.playerVisual = new window.CowboyVisual(this, this.player);
+      this.lastPointer = { x: this.input.activePointer.x, y: this.input.activePointer.y };
       this.physics.add.collider(this.player, solids);
       this.keys = this.input.keyboard.addKeys("W,A,S,D");
       this.lastReadout = 0;
@@ -361,20 +370,22 @@
       const length = Math.hypot(x, y);
       if (length) {
         this.player.setVelocity(x / length * FIELD.speed, y / length * FIELD.speed);
-        this.facing = y ? (y > 0 ? "down" : "up") : (x > 0 ? "right" : "left");
+        this.facing = window.CowboyDirectionFor(x, y, this.facing);
       } else {
         this.player.setVelocity(0, 0);
       }
       this.combat.update(time);
-      if (this.combat.aim && !this.combat.gameOver) {
+      const pointer = this.input.activePointer;
+      const pointerMoved = pointer.x !== this.lastPointer.x || pointer.y !== this.lastPointer.y;
+      // Movement owns the walk direction. While standing, a moved cursor turns the idle pose.
+      if (!length && pointerMoved && this.combat.aim && !this.combat.ended) {
         const dx = this.combat.aim.x - this.player.x;
         const dy = this.combat.aim.y - this.player.y;
-        if (Math.hypot(dx, dy) > 1) this.facing = window.DustCombat.facingFor(dx, dy);
+        this.facing = window.CowboyDirectionFor(dx, dy, this.facing);
       }
-      const step = length ? Math.floor(time / 145) % 2 : 0;
-      const texture = "cowboy-" + this.facing + "-" + step;
-      if (this.player.texture.key !== texture) this.player.setTexture(texture);
-      this.player.setDepth(Math.round(this.player.y + 15));
+      this.lastPointer.x = pointer.x;
+      this.lastPointer.y = pointer.y;
+      this.playerVisual.update(x, y, this.facing);
       const label = length ? "Walking" : "On foot";
       if (status.textContent !== label) status.textContent = label;
       if (time - this.lastReadout > 120) {
